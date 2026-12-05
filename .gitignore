@@ -1,0 +1,25 @@
+# thu vien va file build
+node_modules/
+.venv/
+venv/
+__pycache__/
+*.pyc
+dist/
+build/
+
+# bi mat
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# du lieu
+backend/data/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.log
+*.tsbuildinfo

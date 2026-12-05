@@ -1,0 +1,188 @@
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+class LoginRequest(BaseModel):
+    password: str
+
+
+class TokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+
+
+class ProblemCreate(BaseModel):
+    slug: str = Field(min_length=1, max_length=120, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+    title: str = Field(min_length=1, max_length=300)
+    statement_md: str = ""
+    input_format: str = ""
+    output_format: str = ""
+    constraints: str = ""
+    time_limit_ms: int = Field(default=1000, ge=1, le=600000)
+    memory_limit_mb: int = Field(default=256, ge=1, le=65536)
+    samples: list[dict[str, str]] = Field(default_factory=list)
+    difficulty: str | None = None
+    tags: list[str] = Field(default_factory=list)
+
+
+class PdfTextResponse(BaseModel):
+    filename: str
+    page_count: int
+    extracted_text: str
+    prompt: str
+    likely_scanned: bool
+
+
+class PdfAiResponse(BaseModel):
+    drafts: list[ProblemCreate]
+    model: str
+
+
+class PdfDraftsInput(BaseModel):
+    drafts: list[dict]
+
+
+class BulkProblemPreview(BaseModel):
+    problem: ProblemCreate
+    testcase_count: int
+
+
+class BulkImportPreview(BaseModel):
+    problems: list[BulkProblemPreview]
+    total_testcases: int
+    conflicts: list[str] = Field(default_factory=list)
+
+
+class BulkImportResult(BaseModel):
+    imported_count: int
+    testcase_count: int
+    slugs: list[str]
+
+
+class TestGenerationInput(BaseModel):
+    problem: ProblemCreate
+    testcase_count: int = Field(default=5, ge=1, le=20)
+
+
+class GeneratedTestcase(BaseModel):
+    input: str
+    output: str
+
+
+class TestGenerationResponse(BaseModel):
+    solution_python: str
+    generator_python: str
+    testcases: list[GeneratedTestcase] = Field(min_length=1, max_length=20)
+    model: str
+    ai_generated: bool = True
+    verified: bool = False
+    warning: str = "Mã và testcase do AI sinh, chưa được chạy hoặc kiểm chứng. Hãy rà soát trước khi sử dụng."
+
+
+class ProblemUpdate(BaseModel):
+    slug: str | None = Field(default=None, min_length=1, max_length=120, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+    title: str | None = Field(default=None, min_length=1, max_length=300)
+    statement_md: str | None = None
+    input_format: str | None = None
+    output_format: str | None = None
+    constraints: str | None = None
+    time_limit_ms: int | None = Field(default=None, ge=1, le=600000)
+    memory_limit_mb: int | None = Field(default=None, ge=1, le=65536)
+    samples: list[dict[str, str]] | None = None
+    difficulty: str | None = None
+    tags: list[str] | None = None
+
+
+class TestcaseCreate(BaseModel):
+    input: str = Field(max_length=20 * 1024 * 1024)
+    output: str = Field(max_length=20 * 1024 * 1024)
+    weight: float = Field(default=1.0, gt=0, le=10000)
+    is_sample: bool = False
+
+
+class TestcaseUpdate(BaseModel):
+    input: str | None = Field(default=None, max_length=20 * 1024 * 1024)
+    output: str | None = Field(default=None, max_length=20 * 1024 * 1024)
+    weight: float = Field(default=1.0, gt=0, le=10000)
+    is_sample: bool = False
+
+
+class TestcaseOrder(BaseModel):
+    ids: list[int] = Field(min_length=1, max_length=10000)
+
+
+class GenerationSolutionInput(BaseModel):
+    role: Literal["reference", "brute"]
+    language: Literal["cpp17", "python3", "java"]
+    code: str = Field(min_length=1, max_length=100_000)
+
+
+class GeneratorInput(BaseModel):
+    code: str = Field(min_length=1, max_length=100_000)
+    params: dict = Field(default_factory=dict)
+
+
+class GenerationRunInput(BaseModel):
+    seed: int = Field(default=1, ge=0, le=2**63 - 1)
+    groups: dict[Literal["small", "boundary", "random", "special"], int] = Field(
+        default_factory=lambda: {"small": 2, "boundary": 2, "random": 4, "special": 2})
+
+
+class GeneratedDraftTest(BaseModel):
+    input: str = Field(max_length=20 * 1024 * 1024)
+    output: str = Field(max_length=20 * 1024 * 1024)
+    group: Literal["small", "boundary", "random", "special"] = "random"
+    keep: bool = True
+
+
+class ApplyGenerationInput(BaseModel):
+    tests: list[GeneratedDraftTest] = Field(min_length=1, max_length=1000)
+
+
+class GenerationJobResult(BaseModel):
+    tests: list[GeneratedDraftTest] = Field(default_factory=list, max_length=1000)
+    warning: str = Field(default="", max_length=2000)
+    error: str = Field(default="", max_length=2000)
+
+
+class ProblemResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    slug: str
+    title: str
+    statement_md: str
+    input_format: str
+    output_format: str
+    constraints: str
+    time_limit_ms: int
+    memory_limit_mb: int
+    samples: list[dict[str, str]]
+    difficulty: str | None
+    tags: list[str]
+    testcase_count: int = 0
+    created_at: datetime
+    updated_at: datetime
+
+
+class SubmissionCreate(BaseModel):
+    problem_slug: str
+    language: Literal["cpp17", "python3", "java"]
+    code: str = Field(min_length=1, max_length=1_000_000)
+
+
+class TestResultInput(BaseModel):
+    test_idx: int = Field(ge=1)
+    verdict: Literal["AC", "WA", "TLE", "MLE", "RE", "CE"]
+    time_ms: int | None = Field(default=None, ge=0)
+    memory_kb: int | None = Field(default=None, ge=0)
+    log: str = ""
+
+
+class JudgeResultInput(BaseModel):
+    verdict: Literal["AC", "WA", "TLE", "MLE", "RE", "CE"]
+    score: float = Field(ge=0, le=100)
+    time_ms: int | None = Field(default=None, ge=0)
+    memory_kb: int | None = Field(default=None, ge=0)
+    results: list[TestResultInput] = Field(default_factory=list)

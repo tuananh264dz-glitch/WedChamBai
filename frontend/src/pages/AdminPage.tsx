@@ -1,0 +1,138 @@
+import { useEffect, useState, type FormEvent } from "react";
+import { Check, Download, Layers3, Plus, Save, Trash2 } from "lucide-react";
+import PageHeading from "../components/PageHeading";
+import Loading from "../components/Loading";
+import { createProblem, deleteProblem, downloadBackup, getProblems, importBulkZip, previewBulkZip, updateProblem } from "../lib/api";
+import type { BulkImportPreview, Problem } from "../lib/types";
+import "./AdminPage.css";
+import TestcaseEditor from "./TestcaseEditor";
+
+type FormState = { slug: string; title: string; statement_md: string; input_format: string; output_format: string; constraints: string; time_limit_ms: string; memory_limit_mb: string; tags: string; samples: string };
+const blank: FormState = { slug: "", title: "", statement_md: "", input_format: "", output_format: "", constraints: "", time_limit_ms: "1000", memory_limit_mb: "256", tags: "", samples: "[]" };
+
+export default function AdminPage() {
+  const [problems, setProblems] = useState<Problem[]>([]);
+  const [selected, setSelected] = useState("");
+  const [form, setForm] = useState<FormState>(blank);
+  const [activeTab, setActiveTab] = useState<"problem" | "testcases">("problem");
+  const [bulkFile, setBulkFile] = useState<File | null>(null);
+  const [bulkPreview, setBulkPreview] = useState<BulkImportPreview | null>(null);
+  const [bulkMessage, setBulkMessage] = useState("");
+  const [bulkError, setBulkError] = useState("");
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [backupMessage, setBackupMessage] = useState("");
+  const [backupError, setBackupError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+
+  async function refresh() { const result = await getProblems(); setProblems(result); }
+  useEffect(() => { refresh().catch(e => setError(e.message)).finally(() => setLoading(false)); }, []);
+
+  function choose(slug: string) {
+    setActiveTab("problem");
+    setSelected(slug); setMessage(""); setError("");
+    const p = problems.find(item => item.slug === slug);
+    setForm(p ? { slug: p.slug, title: p.title, statement_md: p.statement_md, input_format: p.input_format, output_format: p.output_format, constraints: p.constraints, time_limit_ms: String(p.time_limit_ms), memory_limit_mb: String(p.memory_limit_mb), tags: p.tags.join(", "), samples: JSON.stringify(p.samples, null, 2) } : blank);
+  }
+
+  async function save(event: FormEvent) {
+    event.preventDefault(); setBusy(true); setMessage(""); setError("");
+    try {
+      const data = { slug: form.slug.trim(), title: form.title.trim(), statement_md: form.statement_md, input_format: form.input_format, output_format: form.output_format, constraints: form.constraints, time_limit_ms: Number(form.time_limit_ms), memory_limit_mb: Number(form.memory_limit_mb), tags: form.tags.split(",").map(t => t.trim()).filter(Boolean), samples: JSON.parse(form.samples || "[]") };
+      if (selected) await updateProblem(selected, data);
+      else await createProblem(data);
+      setMessage(selected ? "Đã cập nhật bài tập." : "Đã tạo bài tập mới.");
+      await refresh();
+      if (!selected) setForm(blank);
+      else setSelected(data.slug);
+    } catch (e) { setError(e instanceof Error ? e.message : "Không lưu được bài tập. Kiểm tra JSON ví dụ."); }
+    finally { setBusy(false); }
+  }
+
+  async function remove() {
+    if (!selected || !window.confirm(`Xóa bài ${selected}?`)) return;
+    try { await deleteProblem(selected); setSelected(""); setForm(blank); setMessage("Đã xóa bài tập."); await refresh(); }
+    catch (e) { setError(e instanceof Error ? e.message : "Không xóa được bài tập"); }
+  }
+
+  async function previewBulk() {
+    if (!bulkFile) return;
+    setBusy(true); setBulkError(""); setBulkMessage(""); setBulkPreview(null);
+    try { setBulkPreview(await previewBulkZip(bulkFile)); }
+    catch (e) { setBulkError(e instanceof Error ? e.message : "Không kiểm tra được ZIP."); }
+    finally { setBusy(false); }
+  }
+
+  async function importBulk() {
+    if (!bulkFile || !bulkPreview || bulkPreview.conflicts.length > 0) return;
+    setBusy(true); setBulkError(""); setBulkMessage("");
+    try {
+      const result = await importBulkZip(bulkFile);
+      setBulkMessage(`Đã nhập ${result.imported_count} bài và ${result.testcase_count} testcase.`);
+      setBulkFile(null); setBulkPreview(null);
+      await refresh();
+    } catch (e) { setBulkError(e instanceof Error ? e.message : "Không import được ZIP."); }
+    finally { setBusy(false); }
+  }
+
+  async function exportBackup() {
+    setBackupBusy(true); setBackupError(""); setBackupMessage("");
+    try {
+      const blob = await downloadBackup();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url; link.download = `online-judge-backup-${new Date().toISOString().replace(/[:.]/g, "-")}.zip`;
+      link.click(); window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setBackupMessage("Đã tạo bản sao lưu ZIP và bắt đầu tải xuống.");
+    } catch (e) { setBackupError(e instanceof Error ? e.message : "Không tạo được bản sao lưu."); }
+    finally { setBackupBusy(false); }
+  }
+
+  if (loading) return <Loading />;
+  return <>
+    <PageHeading title="Quản trị bài tập" subtitle="Tạo, sửa, xóa đề và tải bộ testcase ZIP." />
+    <div className="admin-grid">
+      <section className="panel admin-editor-panel">
+        {selected && <div className="admin-tabs"><button type="button" className={activeTab === "problem" ? "active" : ""} onClick={() => setActiveTab("problem")}>Đề bài</button><button type="button" className={activeTab === "testcases" ? "active" : ""} onClick={() => setActiveTab("testcases")}>Testcase</button></div>}
+        {activeTab === "problem" && <>
+        <div className="editor-heading"><div><Plus size={18} /><h2>{selected ? "Sửa bài tập" : "Thêm bài tập"}</h2></div><select className="admin-select" value={selected} onChange={e => choose(e.target.value)}><option value="">Bài mới</option>{problems.map(p => <option key={p.id} value={p.slug}>{p.slug} — {p.title}</option>)}</select></div>
+        <form className="admin-form" onSubmit={save}>
+          <div className="form-two"><label>ID / slug<input required pattern="[a-z0-9]+(?:-[a-z0-9]+)*" value={form.slug} onChange={e => setForm({ ...form, slug: e.target.value })} /></label><label>Tiêu đề<input required value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} /></label></div>
+          <label>Đề bài (Markdown + LaTeX)<textarea rows={8} value={form.statement_md} onChange={e => setForm({ ...form, statement_md: e.target.value })} /></label>
+          <div className="form-two"><label>Đầu vào<textarea rows={3} value={form.input_format} onChange={e => setForm({ ...form, input_format: e.target.value })} /></label><label>Đầu ra<textarea rows={3} value={form.output_format} onChange={e => setForm({ ...form, output_format: e.target.value })} /></label></div>
+          <label>Giới hạn<textarea rows={3} value={form.constraints} onChange={e => setForm({ ...form, constraints: e.target.value })} /></label>
+          <div className="form-three"><label>Time limit (ms)<input type="number" min="1" value={form.time_limit_ms} onChange={e => setForm({ ...form, time_limit_ms: e.target.value })} /></label><label>Memory (MB)<input type="number" min="1" value={form.memory_limit_mb} onChange={e => setForm({ ...form, memory_limit_mb: e.target.value })} /></label><label>Tags<input value={form.tags} onChange={e => setForm({ ...form, tags: e.target.value })} placeholder="array, math" /></label></div>
+          <label>Ví dụ (JSON)<textarea rows={5} value={form.samples} onChange={e => setForm({ ...form, samples: e.target.value })} /></label>
+          {message && <div className="form-success"><Check size={16} />{message}</div>}{error && <div className="form-error">{error}</div>}
+          <div className="admin-actions"><button className="primary-button" disabled={busy}><Save size={16} /> {busy ? "Đang lưu..." : "Lưu bài tập"}</button>{selected && <button type="button" className="danger-button" onClick={remove}><Trash2 size={16} /> Xóa bài</button>}</div>
+        </form>
+        </>}
+        {activeTab === "testcases" && selected && <TestcaseEditor slug={selected} onChanged={refresh} />}
+      </section>
+    </div>
+    <section className="panel bulk-import-panel">
+      <h2><Layers3 size={19} /> Import hàng loạt từ ZIP</h2>
+      <p>Mỗi thư mục trong ZIP là một bài. Hệ thống kiểm tra toàn bộ nội dung và slug trùng trước khi tạo bất kỳ bài nào.</p>
+      <pre className="bulk-tree">batch.zip\n├── sum-two/\n│   ├── problem.json\n│   ├── statement.md\n│   └── tests/1.in, 1.out, 2.in, 2.out\n└── graph-bfs/\n    ├── problem.json\n    ├── statement.md\n    └── tests/1.in, 1.out</pre>
+      <div className="bulk-controls"><input type="file" accept=".zip,application/zip" onChange={e => { setBulkFile(e.target.files?.[0] ?? null); setBulkPreview(null); setBulkError(""); setBulkMessage(""); }} /><button className="secondary-button" disabled={!bulkFile || busy} onClick={previewBulk}>Kiểm tra và xem trước</button></div>
+      {bulkFile && <small className="muted">{bulkFile.name} · {(bulkFile.size / 1024 / 1024).toFixed(2)} MB</small>}
+      {bulkError && <div className="form-error">{bulkError}</div>}{bulkMessage && <div className="form-success"><Check size={16} />{bulkMessage}</div>}
+      {bulkPreview && <div className="bulk-preview">
+        <div className="bulk-summary">Sẵn sàng: <b>{bulkPreview.problems.length} bài</b>, <b>{bulkPreview.total_testcases} testcase</b></div>
+        {bulkPreview.conflicts.length > 0 && <div className="form-error">Slug đã có trong hệ thống: {bulkPreview.conflicts.join(", ")}. Đổi slug trong ZIP rồi kiểm tra lại.</div>}
+        <div className="table-scroll"><table className="problem-table bulk-table"><thead><tr><th>Slug</th><th>Tiêu đề</th><th>Testcase</th></tr></thead><tbody>{bulkPreview.problems.map(item => <tr key={item.problem.slug}><td>{item.problem.slug}</td><td>{item.problem.title}</td><td>{item.testcase_count}</td></tr>)}</tbody></table></div>
+        <button className="primary-button" disabled={busy || bulkPreview.conflicts.length > 0} onClick={importBulk}>{busy ? "Đang import..." : `Import ${bulkPreview.problems.length} bài`}</button>
+      </div>}
+      <small className="bulk-limit">Giới hạn ZIP: 50 MB. File metadata phải là JSON UTF-8; `statement.md` là Markdown; testcase cần đánh số liên tục từ 1.</small>
+    </section>
+    <section className="panel backup-panel">
+      <h2><Download size={19} /> Sao lưu toàn bộ</h2>
+      <p>Tải snapshot SQLite nhất quán cùng toàn bộ object testcase/code theo hash trong một ZIP. Mật khẩu, secret trong <code>.env</code>, Docker image và cache judge không nằm trong bản sao lưu.</p>
+      <button className="primary-button" disabled={backupBusy} onClick={exportBackup}><Download size={16} />{backupBusy ? "Đang tạo bản sao..." : "Tải bản sao lưu ZIP"}</button>
+      {backupMessage && <div className="form-success"><Check size={16} />{backupMessage}</div>}{backupError && <div className="form-error">{backupError}</div>}
+      <small>ZIP có `MANIFEST.json` và `RESTORE.md`. Hãy giữ `.env` tương ứng riêng ở nơi an toàn để có thể khôi phục dịch vụ.</small>
+    </section>
+  </>;
+}

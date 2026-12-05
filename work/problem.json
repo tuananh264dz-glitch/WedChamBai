@@ -1,0 +1,20 @@
+{
+  "title": "Sum Two",
+  "difficulty": "easy",
+  "output_format": "Their sum",
+  "statement_md": "Read two integers and print their sum.",
+  "input_format": "Two integers",
+  "tags": [
+    "math"
+  ],
+  "constraints": "-10^9 <= a,b <= 10^9",
+  "samples": [
+    {
+      "input": "2 3",
+      "output": "5"
+    }
+  ],
+  "memory_limit_mb": 256,
+  "slug": "sum-two",
+  "time_limit_ms": 1000
+}

@@ -1,0 +1,15 @@
+cpp17:
+  image: gcc:14-bookworm
+  source: Main.cpp
+  compile: [g++, -std=c++17, -O2, -pipe, Main.cpp, -o, Main]
+  run: [./Main]
+python3:
+  image: python:3.12-slim
+  source: Main.py
+  compile: null
+  run: [python3, Main.py]
+java:
+  image: eclipse-temurin:21-jdk
+  source: Main.java
+  compile: [javac, -encoding, UTF-8, Main.java]
+  run: [java, -Xms16m, '-Xmx{java_heap_mb}m', -cp, /tmp/work, Main]

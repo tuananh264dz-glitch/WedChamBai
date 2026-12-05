@@ -1,0 +1,1 @@
+{"language":"cpp17","code":"#include <bits/stdc++.h>\nusing namespace std;\nint main(){ long long a,b; if(cin>>a>>b) cout<<a+b<<'\\n'; }","problem_slug":"judge-python"}

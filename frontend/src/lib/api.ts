@@ -1,0 +1,137 @@
+import type { BulkImportPreview, BulkImportResult, GeneratedTests, Language, PdfDraftsResponse, PdfExtraction, Problem, ProblemInput, Submission, SubmissionDetail } from "./types";
+
+const base = (import.meta.env.VITE_API_BASE as string | undefined) ?? "";
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const token = localStorage.getItem("oj-token");
+  const headers = new Headers(init.headers);
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  if (init.body && !(init.body instanceof FormData)) headers.set("Content-Type", "application/json");
+  const response = await fetch(`${base}${path}`, { ...init, headers });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw new Error(errorMessage(body.detail) || `API lỗi (${response.status})`);
+  }
+  if (response.status === 204) return undefined as T;
+  return response.json() as Promise<T>;
+}
+
+function errorMessage(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (Array.isArray(value)) return value.map(errorMessage).filter(Boolean).join("; ");
+  if (value && typeof value === "object") {
+    const item = value as Record<string, unknown>;
+    if (typeof item.msg === "string") return item.msg;
+    if (typeof item.message === "string") return item.message;
+    return JSON.stringify(value);
+  }
+  return "";
+}
+
+export async function login(password: string) {
+  return request<{ access_token: string; token_type: string }>("/api/auth/login", {
+    method: "POST", body: JSON.stringify({ password }),
+  });
+}
+
+export const getProblems = (q = "") => request<Problem[]>(`/api/problems?limit=100${q ? `&q=${encodeURIComponent(q)}` : ""}`);
+export const getProblem = (slug: string) => request<Problem>(`/api/problems/${encodeURIComponent(slug)}`);
+export const getSubmissions = (params = "") => request<Submission[]>(`/api/submissions?limit=100${params}`);
+export const getSubmission = (id: number, includeCode = false) => request<SubmissionDetail>(`/api/submissions/${id}${includeCode ? "?include_code=true" : ""}`);
+export const submitCode = (problem_slug: string, language: Language, code: string) =>
+  request<{ id: number; verdict: string }>("/api/submissions", {
+    method: "POST", body: JSON.stringify({ problem_slug, language, code }),
+  });
+
+export const createProblem = (problem: Partial<Problem>) => request<Problem>("/api/problems", {
+  method: "POST", body: JSON.stringify(problem),
+});
+
+export const updateProblem = (slug: string, patch: Partial<Problem>) => request<Problem>(`/api/problems/${encodeURIComponent(slug)}`, {
+  method: "PATCH", body: JSON.stringify(patch),
+});
+
+export const deleteProblem = (slug: string) => request<void>(`/api/problems/${encodeURIComponent(slug)}`, { method: "DELETE" });
+
+export const uploadTestcases = (slug: string, file: File) => {
+  const form = new FormData();
+  form.append("archive", file);
+  return request<{ testcase_count: number }>(`/api/problems/${encodeURIComponent(slug)}/testcases/zip`, { method: "POST", body: form });
+};
+
+export type TestcaseRow = { id: number; idx: number; source: "manual" | "generated" | "import"; locked: boolean; is_sample: boolean; weight: number; size_bytes: number };
+export type TestcaseDetail = TestcaseRow & { input: string; output: string; input_truncated: boolean; output_truncated: boolean; input_size_bytes: number; output_size_bytes: number };
+export type GenerationDraftTest = { input: string; output: string; group: "small" | "boundary" | "random" | "special"; keep: boolean };
+export type GenerationConfig = { reference: { role: "reference" | "brute"; language: Language; code: string } | null; brute: { role: "brute"; language: Language; code: string } | null; generator: { language: "python3"; code: string; params: Record<string, unknown> } | null; ai_available: boolean; max_testcases: number; existing_testcases: number };
+const problemTestcases = (slug: string) => `/api/problems/${encodeURIComponent(slug)}/testcases`;
+export const getTestcases = (slug: string) => request<TestcaseRow[]>(problemTestcases(slug));
+export const getTestcase = (slug: string, idx: number) => request<TestcaseDetail>(`${problemTestcases(slug)}/${idx}`);
+export const addTestcase = (slug: string, data: Pick<TestcaseDetail, "input" | "output" | "weight" | "is_sample">) => request<TestcaseRow>(`${problemTestcases(slug)}/manual`, { method: "POST", body: JSON.stringify(data) });
+export const saveTestcase = (slug: string, idx: number, data: { input?: string; output?: string; weight: number; is_sample: boolean }) => request<TestcaseRow>(`${problemTestcases(slug)}/${idx}`, { method: "PUT", body: JSON.stringify(data) });
+export const deleteTestcase = (slug: string, idx: number) => request<void>(`${problemTestcases(slug)}/${idx}`, { method: "DELETE" });
+export const reorderTestcases = (slug: string, ids: number[]) => request<TestcaseRow[]>(`${problemTestcases(slug)}/order`, { method: "PUT", body: JSON.stringify({ ids }) });
+export const replaceTestcaseFile = (slug: string, idx: number, field: "input" | "output", file: File) => {
+  const form = new FormData(); form.append("file", file);
+  return request<TestcaseRow>(`${problemTestcases(slug)}/${idx}/file?field=${field}`, { method: "POST", body: form });
+};
+
+async function downloadFile(path: string, fallback: string) {
+  const token = localStorage.getItem("oj-token");
+  const response = await fetch(`${base}${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw new Error(errorMessage(body.detail) || `API lỗi (${response.status})`);
+  }
+  const blob = await response.blob();
+  const disposition = response.headers.get("Content-Disposition") ?? "";
+  const filename = disposition.match(/filename="?([^";]+)"?/i)?.[1] ?? fallback;
+  const url = URL.createObjectURL(blob); const link = document.createElement("a");
+  link.href = url; link.download = filename; link.click(); window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+export const downloadTestcaseFile = (slug: string, idx: number, field: "input" | "output") => downloadFile(`${problemTestcases(slug)}/${idx}/download?field=${field}`, `${idx}.${field === "input" ? "in" : "out"}`);
+export const downloadTestcasesZip = (slug: string) => downloadFile(`${problemTestcases(slug)}.zip`, `${slug}-testcases.zip`);
+export const rejudgeProblem = (slug: string) => request<{ queued_count: number }>(`/api/problems/${encodeURIComponent(slug)}/rejudge`, { method: "POST" });
+const generationPath = (slug: string) => `/api/problems/${encodeURIComponent(slug)}/generation`;
+export const getGenerationConfig = (slug: string) => request<GenerationConfig>(`${generationPath(slug)}/config`);
+export const saveGenerationSolution = (slug: string, role: "reference" | "brute", language: Language, code: string) => request<{ saved: boolean }>(`${generationPath(slug)}/solutions/${role}`, { method: "PUT", body: JSON.stringify({ role, language, code }) });
+export const deleteBruteSolution = (slug: string) => request<void>(`${generationPath(slug)}/solutions/brute`, { method: "DELETE" });
+export const saveGenerator = (slug: string, code: string, params: Record<string, unknown>) => request<{ saved: boolean }>(`${generationPath(slug)}/generator`, { method: "PUT", body: JSON.stringify({ code, params }) });
+export const generateAiCode = (slug: string, kind: "solution" | "generator", language: Language = "python3") => request<{ code: string | null; prompt: string; ai_available: boolean; message: string }>(`${generationPath(slug)}/ai/${kind}?language=${language}`, { method: "POST" });
+export const createGenerationRun = (slug: string, seed: number, groups: Record<"small" | "boundary" | "random" | "special", number>) => request<{ id: number; status: string }>(`${generationPath(slug)}/runs`, { method: "POST", body: JSON.stringify({ seed, groups }) });
+export const getGenerationRun = (slug: string, id: number) => request<{ id: number; status: string; tests: GenerationDraftTest[]; warning: string; error: string }>(`${generationPath(slug)}/runs/${id}`);
+export const applyGenerationRun = (slug: string, id: number, tests: GenerationDraftTest[]) => request<{ applied_count: number; testcase_count: number }>(`${generationPath(slug)}/runs/${id}/apply`, { method: "POST", body: JSON.stringify({ tests }) });
+
+function uploadBulkZip(path: string, file: File) {
+  const form = new FormData();
+  form.append("archive", file);
+  return request<BulkImportPreview | BulkImportResult>(path, { method: "POST", body: form });
+}
+export const previewBulkZip = (file: File) => uploadBulkZip("/api/import/problems/zip/preview", file) as Promise<BulkImportPreview>;
+export const importBulkZip = (file: File) => uploadBulkZip("/api/import/problems/zip", file) as Promise<BulkImportResult>;
+
+export async function downloadBackup() {
+  const headers = new Headers();
+  const token = localStorage.getItem("oj-token");
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  const response = await fetch(`${base}/api/admin/backup`, { headers });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw new Error(body.detail ?? `API lỗi (${response.status})`);
+  }
+  return response.blob();
+}
+
+function uploadPdf(path: string, file: File) {
+  const form = new FormData();
+  form.append("file", file);
+  return request<PdfExtraction | PdfDraftsResponse>(path, { method: "POST", body: form });
+}
+
+export const extractPdf = (file: File) => uploadPdf("/api/import/pdf/extract", file) as Promise<PdfExtraction>;
+export const importPdfWithClaude = (file: File) => uploadPdf("/api/import/pdf/claude", file) as Promise<PdfDraftsResponse>;
+export const validatePdfDrafts = (drafts: unknown[]) => request<PdfDraftsResponse>("/api/import/pdf/validate", {
+  method: "POST", body: JSON.stringify({ drafts }),
+});
+export const generateTestSuggestions = (problem: ProblemInput, testcase_count = 5) => request<GeneratedTests>("/api/import/pdf/generate-tests", {
+  method: "POST", body: JSON.stringify({ problem, testcase_count }),
+});

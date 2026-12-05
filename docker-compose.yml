@@ -1,0 +1,46 @@
+services:
+  backend:
+    build: ./backend
+    env_file: .env
+    ports:
+      - "${API_PORT:-8000}:8000"
+    volumes:
+      - oj-data:/app/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  judge:
+    build: ./judge
+    environment:
+      BACKEND_URL: http://backend:8000
+      JUDGE_SECRET: ${JUDGE_SECRET:?Set JUDGE_SECRET in .env}
+      JUDGE_CACHE_DIR: /var/cache/judge
+      LANGUAGES_FILE: /app/languages.yml
+      POLL_INTERVAL_SECONDS: 2
+    volumes:
+      - judge-cache:/var/cache/judge
+      - /var/run/docker.sock:/var/run/docker.sock
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_BASE: ${VITE_API_BASE:-}
+    ports:
+      - "${WEB_PORT:-5173}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  oj-data:
+  judge-cache:
