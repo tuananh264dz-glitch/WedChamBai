@@ -3,8 +3,8 @@ import { Link, useNavigate } from "react-router-dom";
 import { Check, ChevronLeft, ChevronRight, CircleMinus, FileText, Info, Landmark, List, Puzzle, Search, Trophy } from "lucide-react";
 import PageHeading from "../components/PageHeading";
 import Loading from "../components/Loading";
-import { getProblemPage, getProblems, getSubmissions } from "../lib/api";
-import type { Problem, Submission } from "../lib/types";
+import { getProblemPage, getProblems } from "../lib/api";
+import type { Problem } from "../lib/types";
 
 const pageSize = 15;
 
@@ -13,7 +13,6 @@ export default function ProblemsPage() {
   const [problems, setProblems] = useState<Problem[]>([]);
   const [filterProblems, setFilterProblems] = useState<Problem[]>([]);
   const [totalCount, setTotalCount] = useState(0);
-  const [submissions, setSubmissions] = useState<Submission[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
@@ -27,8 +26,8 @@ export default function ProblemsPage() {
 
   useEffect(() => {
     let active = true;
-    Promise.all([getProblems(), getSubmissions()]).then(([p, s]) => {
-      if (active) { setFilterProblems(p); setSubmissions(s); }
+    getProblems().then(p => {
+      if (active) setFilterProblems(p);
     }).catch(e => active && setError(e instanceof Error ? e.message : "Không tải được danh sách bài"));
     return () => { active = false; };
   }, []);
@@ -46,7 +45,6 @@ export default function ProblemsPage() {
     return () => { active = false; };
   }, [query, page, sort, order, tag, difficulty, hideSolved]);
 
-  const solved = useMemo(() => new Set(submissions.filter(s => s.verdict === "AC").map(s => s.problem_slug)), [submissions]);
   const tags = useMemo(() => ["Tất cả", ...new Set(filterProblems.flatMap(p => p.tags))], [filterProblems]);
   const rows = problems;
   const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
@@ -90,7 +88,7 @@ export default function ProblemsPage() {
             <tbody>{rows.map(p => {
               const rate = p.submission_count ? `${(p.ac_rate ?? 0).toLocaleString("vi-VN", { maximumFractionDigits: 1 })}%` : "—";
               return <tr key={p.id}>
-                <td className="check-column">{solved.has(p.slug) && <span className="solved-mark"><Check size={13} /></span>}</td>
+                <td className="check-column">{p.solved_by_user && <span className="solved-mark"><Check size={13} /></span>}</td>
                 <td><Link to={`/problem/${p.slug}`} className="problem-id">{p.slug}</Link></td>
                 <td className="problem-title-cell"><Link to={`/problem/${p.slug}`}>{p.title}</Link><div className="mobile-meta">{p.tags.join(" · ") || "Bài tập"}</div></td>
                 <td>{p.tags[0] ?? "Chưa phân loại"}</td>

@@ -28,14 +28,24 @@ export default function AdminPage() {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
-  async function refresh() { const [result, availableGroups] = await Promise.all([getProblems(), getGroups()]); setProblems(result); setGroups(availableGroups); }
-  useEffect(() => { refresh().catch(e => setError(e.message)).finally(() => setLoading(false)); }, []);
+  async function refresh() { const [result, availableGroups] = await Promise.all([getProblems(), getGroups()]); setProblems(result); setGroups(availableGroups); return result; }
+  useEffect(() => {
+    refresh().then(result => {
+      const requestedSlug = new URLSearchParams(window.location.search).get("problem");
+      const requestedProblem = result.find(item => item.slug === requestedSlug);
+      if (requestedProblem) {
+        setSelected(requestedProblem.slug);
+        setForm(formFromProblem(requestedProblem));
+      }
+    }).catch(e => setError(e instanceof Error ? e.message : "Không tải được trang quản trị."))
+      .finally(() => setLoading(false));
+  }, []);
 
   function choose(slug: string) {
     setActiveTab("problem");
     setSelected(slug); setMessage(""); setError("");
     const p = problems.find(item => item.slug === slug);
-    setForm(p ? { slug: p.slug, title: p.title, statement_md: p.statement_md, input_format: p.input_format, output_format: p.output_format, constraints: p.constraints, time_limit_ms: String(p.time_limit_ms), memory_limit_mb: String(p.memory_limit_mb), total_points: String(p.total_points), tags: p.tags.join(", "), samples: JSON.stringify(p.samples, null, 2), visibility: p.visibility ?? "public", group_id: p.group_id ? String(p.group_id) : "" } : blank);
+    setForm(p ? formFromProblem(p) : blank);
   }
 
   async function save(event: FormEvent) {
@@ -138,4 +148,15 @@ export default function AdminPage() {
       <small>ZIP có `MANIFEST.json` và `RESTORE.md`. Hãy giữ `.env` tương ứng riêng ở nơi an toàn để có thể khôi phục dịch vụ.</small>
     </section>
   </>;
+}
+
+function formFromProblem(problem: Problem): FormState {
+  return {
+    slug: problem.slug, title: problem.title, statement_md: problem.statement_md,
+    input_format: problem.input_format, output_format: problem.output_format,
+    constraints: problem.constraints, time_limit_ms: String(problem.time_limit_ms),
+    memory_limit_mb: String(problem.memory_limit_mb), total_points: String(problem.total_points),
+    tags: problem.tags.join(", "), samples: JSON.stringify(problem.samples, null, 2),
+    visibility: problem.visibility ?? "public", group_id: problem.group_id ? String(problem.group_id) : "",
+  };
 }

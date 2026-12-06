@@ -1073,9 +1073,12 @@ def list_problems(q: str | None = None, cursor: int | None = Query(default=None,
         total = len(visible_rows)
         start = (page - 1) * limit
         rows = visible_rows[start:start + limit]
+        solved_ids = set(db.scalars(select(Submission.problem_id).where(
+            Submission.user_id == user.id, Submission.verdict == "AC").distinct()).all())
         items = []
         for problem, accepted_count, attempt_count in rows:
             item = problem_dict(problem, len(problem.testcases))
+            item["solved_by_user"] = problem.id in solved_ids
             item["solvers_count"] = 1 if accepted_count else 0
             item["submission_count"] = int(attempt_count or 0)
             item["accepted_submissions"] = int(accepted_count or 0)

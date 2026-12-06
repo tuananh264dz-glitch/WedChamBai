@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { BookOpen, Check, Clock3, Code2, Download, FileText, HardDrive, Send, Terminal, Trophy } from "lucide-react";
+import { BookOpen, Check, Clock3, Code2, Download, FileText, HardDrive, Pencil, Send, Terminal, Trophy } from "lucide-react";
 import Loading from "../components/Loading";
 import Markdown from "../components/Markdown";
 import CodeEditor, { starterCode } from "../components/CodeEditor";
@@ -91,7 +91,7 @@ export default function ProblemDetailPage() {
       </article>
       <aside className="problem-side">
         <button className="primary-button side-submit" onClick={() => document.querySelector("#submit")?.scrollIntoView({ behavior: "smooth" })}><Send size={16} /> Gửi bài giải</button>
-        <div className="side-links"><Link to={`/submissions?problem=${problem.slug}`}>Danh sách bài nộp</Link><Link to={`/submissions?problem=${problem.slug}&verdict=AC`}>Bài nộp tốt nhất</Link></div>
+        <div className="side-links"><Link to={`/submissions?problem=${problem.slug}`}>Danh sách bài nộp</Link><Link to={`/submissions?problem=${problem.slug}&verdict=AC`}>Bài nộp tốt nhất</Link>{user?.is_admin && <Link to={`/admin?problem=${encodeURIComponent(problem.slug)}`}><Pencil size={14} /> Chỉnh sửa bài</Link>}</div>
         {mySubmissions.length > 0 && <section className="my-problem-submissions"><h3>Các lần nộp của bạn</h3>{mySubmissions.map(item => <Link key={item.id} to={`/submissions/${item.id}`}><span>Lần {item.attempt_no ?? mySubmissions.length}</span><b>{item.verdict}</b><span>{item.score}/{item.total_points}</span></Link>)}</section>}
         <div className="problem-facts"><b><Trophy size={16} /> Tổng điểm:</b><span>{problem.total_points}</span><b><Clock3 size={16} /> Thời gian:</b><span>{(problem.time_limit_ms / 1000).toFixed(1)}s</span><b><HardDrive size={16} /> Bộ nhớ:</b><span>{problem.memory_limit_mb}M</span><b><Terminal size={16} /> Input:</b><span>stdin</span><b><FileText size={16} /> Output:</b><span>stdout</span></div>
         <div className="problem-facts source-fact"><b><BookOpen size={16} /> Nguồn bài:</b><span>PandaCode</span><b>Ngôn ngữ cho phép</b><span>C, C++, Java, Python</span></div>

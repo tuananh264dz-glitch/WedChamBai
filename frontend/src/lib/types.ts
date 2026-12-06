@@ -16,6 +16,7 @@ export type Problem = {
   difficulty: string | null;
   tags: string[];
   testcase_count: number;
+  solved_by_user?: boolean;
   solvers_count?: number;
   submission_count?: number;
   accepted_submissions?: number;
