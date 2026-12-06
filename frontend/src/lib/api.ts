@@ -31,19 +31,17 @@ function errorMessage(value: unknown): string {
 }
 
 export async function login(username: string, password: string) {
-  return request<{ username: string; display_name: string }>("/api/auth/login", {
+  return request<{ username: string; display_name: string; must_change_password: boolean }>("/api/auth/login", {
     method: "POST", body: JSON.stringify({ identifier: username, password }),
   });
 }
 export const getAuthMe = () => request<AuthUser>("/api/auth/me");
 export const logout = () => request<void>("/api/auth/logout", { method: "POST" });
-export const registerAccount = (email: string, username: string, password: string) => request<{ message: string; delivery: "email" | "development" }>("/api/auth/register", { method: "POST", body: JSON.stringify({ email, username, password }) });
-export const confirmAccount = (email: string, code: string) => request<{ username: string }>("/api/auth/register/confirm", { method: "POST", body: JSON.stringify({ email, code }) });
-export const resendAccountCode = (email: string, username: string, password: string) => request<{ message: string; delivery: "email" | "development" }>("/api/auth/register/resend", { method: "POST", body: JSON.stringify({ email, username, password }) });
+export const registerAccount = (full_name: string, email: string, username: string, password: string) => request<{ message: string }>("/api/auth/register", { method: "POST", body: JSON.stringify({ full_name, email, username, password }) });
 export const loginGoogle = (credential: string) => request<{ username: string }>("/api/auth/google", { method: "POST", body: JSON.stringify({ credential }) });
 export const requestEmailVerification = () => request<{ message: string }>("/api/auth/verify-email", { method: "POST" });
 export const confirmEmailVerification = (email: string, code: string) => request<{ email: string; is_admin: boolean }>("/api/auth/verify-email/confirm", { method: "POST", body: JSON.stringify({ email, code }) });
-export type AuthUser = { id: number; username: string; display_name: string; email: string | null; avatar_url: string | null; is_admin: boolean };
+export type AuthUser = { id: number; username: string; display_name: string; email: string | null; avatar_url: string | null; must_change_password: boolean; is_admin: boolean };
 
 export const getProblems = (q = "") => request<Problem[]>(`/api/problems?limit=100${q ? `&q=${encodeURIComponent(q)}` : ""}`);
 export const getProblemPage = (params: { q: string; page: number; limit: number; sort: string; order: "asc" | "desc"; tag: string; difficulty: string; hideSolved: boolean }) => {

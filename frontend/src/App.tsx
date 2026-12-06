@@ -2,6 +2,7 @@ import { lazy, Suspense } from "react";
 import { Navigate, Outlet, Route, Routes } from "react-router-dom";
 import SiteLayout from "./components/SiteLayout";
 import LoginPage from "./pages/LoginPage";
+import ForcePasswordChangePage from "./pages/ForcePasswordChangePage";
 import Loading from "./components/Loading";
 import { useAuth } from "./lib/auth";
 
@@ -20,7 +21,7 @@ const UsersPage = lazy(() => import("./pages/UsersPage"));
 function RequireAuth() {
   const { user, ready } = useAuth();
   if (!ready) return <main className="page-shell"><Loading /></main>;
-  return user ? <SiteLayout /> : <Navigate to="/login" replace />;
+  return !user ? <Navigate to="/login" replace /> : user.must_change_password ? <Navigate to="/change-password" replace /> : <SiteLayout />;
 }
 
 function RequireAdmin() {
@@ -35,6 +36,7 @@ export default function App() {
     <Route element={<SiteLayout />}>
       <Route path="/login" element={user ? <Navigate to="/problems" replace /> : <LoginPage />} />
     </Route>
+    <Route path="/change-password" element={!user ? <Navigate to="/login" replace /> : user.must_change_password ? <ForcePasswordChangePage /> : <Navigate to="/problems" replace />} />
     <Route element={<RequireAuth />}>
       <Route index element={<Navigate to="/problems" replace />} />
       <Route path="/problems" element={<ProblemsPage />} />

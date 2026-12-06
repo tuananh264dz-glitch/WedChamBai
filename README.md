@@ -1,6 +1,6 @@
 # PandaCode — backend, judge worker và frontend
 
-PandaCode gồm backend API, judge worker riêng và frontend React. Giao diện gồm đăng nhập, danh sách/lọc bài, đề bài + trình soạn code, bài nộp, thống kê, bảng xếp hạng và quản trị bài/testcase. Navbar có chế độ sáng/tối; lựa chọn được lưu trong trình duyệt. Tài khoản cũ và submissions được giữ nguyên qua migration. Người dùng đăng ký bằng email xác nhận OTP hoặc Google; admin là tài khoản đã xác thực có email khớp `ADMIN_EMAIL`.
+PandaCode gồm backend API, judge worker riêng và frontend React. Giao diện gồm đăng nhập, danh sách/lọc bài, đề bài + trình soạn code, bài nộp, thống kê, bảng xếp hạng và quản trị bài/testcase. Navbar có chế độ sáng/tối; lựa chọn được lưu trong trình duyệt. Tài khoản cũ và submissions được giữ nguyên qua migration. Người dùng có thể tự tạo tài khoản bằng email và mật khẩu hoặc đăng nhập bằng Google; admin là tài khoản đã xác thực có email khớp `ADMIN_EMAIL`.
 
 Trang `/admin/import` nhận PDF (tối đa 15 MB/50 trang), trích văn bản bằng PyMuPDF và đưa bản nháp vào bộ kiểm tra schema. Bạn có thể dùng Claude tùy chọn bằng cách đặt `ANTHROPIC_API_KEY`, hoặc copy prompt rồi dán JSON từ chatbot mà không cần API key. Claude nhận PDF gốc nên có thể đọc cả PDF scan; trích xuất cục bộ sẽ báo khi không có lớp văn bản. Kết quả luôn là bản xem trước nhiều bài để sửa trước khi lưu. PDF không cung cấp testcase; sau khi lưu cần tải ZIP testcase đã kiểm tra ở trang Quản trị. Gọi Claude có thể phát sinh phí API theo tài khoản Anthropic.
 
@@ -101,7 +101,7 @@ docker compose up --build -d backend
 
 Để bật worker sau đó, chạy `docker compose up -d judge`. Khi chạy đầy đủ, judge tự polling queue mỗi 2 giây. Nó tải/cache mỗi object testcase theo hash; image `python:3.12-slim`, `gcc:14-bookworm` và `eclipse-temurin:21-jdk` được tải khi ngôn ngữ đó có bài cần chấm lần đầu. Cache nằm trong volume `judge-cache`.
 
-Giao diện sẽ ở `http://localhost:5173` (có thể đổi bằng `WEB_PORT`); API ở `http://localhost:8000`; Swagger UI ở `http://localhost:8000/docs`. Frontend phục vụ SPA và proxy `/api` nội bộ tới backend. Tạo tài khoản bằng nút **Đăng ký**; nếu chưa cấu hình SMTP, mã OTP hiện trong log backend để dùng ở môi trường phát triển. Đặt `ADMIN_EMAIL` thành email đã xác thực để cấp quyền admin. DB và object storage được lưu trong volume `oj-data`. Migration được áp dụng tự động lúc khởi động backend. Backend chỉ chạy **1 uvicorn worker**, vì mã OTP chờ xác nhận được giữ trong RAM. Để dừng:
+Giao diện sẽ ở `http://localhost:5173` (có thể đổi bằng `WEB_PORT`); API ở `http://localhost:8000`; Swagger UI ở `http://localhost:8000/docs`. Frontend phục vụ SPA và proxy `/api` nội bộ tới backend. Đăng ký bằng **Tạo tài khoản**: nhập họ tên, email, tên đăng nhập và tự chọn mật khẩu (ít nhất 8 ký tự); tài khoản được tạo ngay, không cần Gmail, OTP hay mật khẩu gửi qua email. Mật khẩu được băm trước khi lưu. Email chỉ cần xác thực nếu muốn nhận quyền admin qua `ADMIN_EMAIL`; SMTP chỉ dùng cho bước xác thực email tùy chọn. DB và object storage được lưu trong volume `oj-data`. Migration được áp dụng tự động lúc khởi động backend. Backend chỉ chạy **1 uvicorn worker**, vì giới hạn đăng ký theo IP được giữ trong bộ nhớ. Để dừng:
 
 ```powershell
 docker compose down
@@ -119,9 +119,13 @@ python scripts/smoke_e2e.py
 
 Script tạo một Compose project và các volume riêng, chọn port backend tạm, tạo bài cộng hai số, tải lên hai testcase rồi nộp một lời giải đúng và một lời giải sai. Script kiểm tra `AC`/`WA`, sửa testcase, chấm lại hai bài nộp cũ và xác nhận kết quả đã đổi theo bộ test mới. Sau khi chạy xong, script dừng project và xóa các volume mà chính lượt kiểm tra đó tạo ra; dữ liệu của Compose project chính không bị đụng tới. Lần đầu chạy có thể cần tải image sandbox `python:3.12-slim`.
 
+## Tạo tài khoản
+
+Trong trang đăng nhập, chọn **Tạo tài khoản**, điền họ tên, email, tên đăng nhập và mật khẩu riêng (ít nhất 8 ký tự), rồi bấm **Tạo tài khoản**. Sau khi thấy thông báo thành công, chuyển về tab **Đăng nhập** và dùng tên đăng nhập hoặc email cùng mật khẩu vừa đặt. Không cần cấu hình Gmail hoặc OTP để tạo tài khoản. Mỗi IP được giới hạn 5 lần đăng ký trong một phút; email/tên đăng nhập đã dùng sẽ báo lỗi.
+
 ## Thử API bằng curl
 
-Các lệnh dưới đây dùng cú pháp Bash/Git Bash. Tạo tài khoản qua giao diện trước; nếu SMTP chưa cấu hình, lấy OTP bằng `docker compose logs backend`.
+Các lệnh dưới đây dùng cú pháp Bash/Git Bash. Tạo tài khoản trong giao diện và dùng mật khẩu bạn đã tự đặt để đăng nhập.
 
 ```bash
 curl http://localhost:8000/health
@@ -146,8 +150,7 @@ Migration `0010_users_and_visibility` giữ owner cũ, gắn bài nộp cũ vớ
 |---|---|---|
 | `POST` | `/api/auth/login` | Đăng nhập, đặt cookie phiên HttpOnly |
 | `GET` | `/api/auth/me` | Tài khoản hiện tại và cờ admin động |
-| `POST` | `/api/auth/register` | Bắt đầu đăng ký OTP email |
-| `POST` | `/api/auth/register/confirm` | Xác nhận OTP và tạo tài khoản |
+| `POST` | `/api/auth/register` | Tạo tài khoản với mật khẩu do người dùng tự chọn |
 | `POST` | `/api/auth/google` | Xác minh Google ID token |
 | `GET/POST` | `/api/problems` | Tìm/list có cursor và tạo đề |
 | `GET/PATCH/DELETE` | `/api/problems/{slug}` | Đọc, sửa, xóa đề |

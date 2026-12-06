@@ -19,7 +19,7 @@ from pathlib import PurePosixPath
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, UploadFile
+from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 import pymupdf
@@ -43,10 +43,11 @@ from app.schemas import (JudgeResultInput, LoginRequest, ProblemCreate, ProblemR
                          JobProgressInput, ProfileUpdate, PasswordUpdate, BackgroundUpdate, UserCreate,
                          GroupCreate, GroupUpdate, GroupMemberAdd)
 from app.security import require_judge, require_user
-from app.auth_service import (confirm_registration, google_user, is_admin, password_hash,
-                              password_matches, set_session, start_email_verification, start_registration,
-                              confirm_email_verification)
-from app.schemas import RegistrationRequest, RegistrationCode, GoogleLogin, EmailVerificationCode
+from app.auth_service import (google_user, is_admin, password_hash,
+                              password_matches, set_session, start_email_verification,
+                              confirm_email_verification, create_account,
+                              limit_registration_ip)
+from app.schemas import AccountRegistrationRequest, GoogleLogin, EmailVerificationCode
 from app.storage import get_object, put_object
 
 MAX_TESTCASE_BYTES = 20 * 1024 * 1024
@@ -90,8 +91,11 @@ def get_current_user(db: Session, username: str) -> User:
     return user
 
 
-def current_user(db: Session = Depends(get_db), username: str = Depends(require_user)) -> User:
-    return get_current_user(db, username)
+def current_user(request: Request, db: Session = Depends(get_db), username: str = Depends(require_user)) -> User:
+    user = get_current_user(db, username)
+    if user.must_change_password and request.url.path not in {"/api/auth/me", "/api/settings/password"}:
+        raise HTTPException(status_code=403, detail="Bạn phải đổi mật khẩu tạm trước khi tiếp tục.")
+    return user
 
 
 def require_admin(user: User = Depends(current_user)) -> User:
@@ -357,6 +361,7 @@ def update_password(data: PasswordUpdate, db: Session = Depends(get_db), user: U
     if data.current_password == data.new_password:
         raise HTTPException(status_code=422, detail="Mật khẩu mới phải khác mật khẩu hiện tại.")
     user.password_hash = password_hash(data.new_password)
+    user.must_change_password = False
     if user.role == "owner":
         write_setting(db, "owner_password_hash", user.password_hash)
     db.commit()
@@ -544,7 +549,8 @@ def login(data: LoginRequest, response: Response, db: Session = Depends(get_db))
     if not valid:
         raise HTTPException(status_code=401, detail="Tên đăng nhập hoặc mật khẩu không chính xác.")
     set_session(response, user)
-    return {"username": user.username, "display_name": user.display_name or user.username}
+    return {"username": user.username, "display_name": user.display_name or user.username,
+            "must_change_password": user.must_change_password}
 
 
 @app.get("/api/auth/me")
@@ -552,6 +558,7 @@ def auth_me(user: User = Depends(current_user)):
     return {"id": user.id, "username": user.username, "display_name": user.display_name or user.username,
             "email": user.email if user.email_verified_at else None,
             "avatar_url": f"/api/assets/avatars/{user.avatar_name}" if user.avatar_name else None,
+            "must_change_password": user.must_change_password,
             "is_admin": is_admin(user)}
 
 
@@ -560,24 +567,12 @@ def auth_logout(response: Response):
     response.delete_cookie("pandacode_session", path="/", httponly=True, samesite="lax")
 
 
-@app.post("/api/auth/register")
-def register(data: RegistrationRequest, db: Session = Depends(get_db)):
-    delivered = start_registration(data.email, data.username, data.password, db)
-    return {"message": "Mã xác nhận đã được gửi. Mã có hiệu lực trong 5 phút.",
-            "delivery": "email" if delivered else "development"}
-
-
-@app.post("/api/auth/register/resend")
-def resend_registration(data: RegistrationRequest, db: Session = Depends(get_db)):
-    delivered = start_registration(data.email, data.username, data.password, db)
-    return {"message": "Đã gửi mã xác nhận mới.", "delivery": "email" if delivered else "development"}
-
-
-@app.post("/api/auth/register/confirm")
-def verify_registration(data: RegistrationCode, response: Response, db: Session = Depends(get_db)):
-    user = confirm_registration(data.email, data.code, db)
-    set_session(response, user)
-    return {"id": user.id, "username": user.username, "display_name": user.display_name}
+@app.post("/api/auth/register", status_code=201)
+def register(data: AccountRegistrationRequest, request: Request, db: Session = Depends(get_db)):
+    client_ip = request.headers.get("x-real-ip") or (request.client.host if request.client else "unknown")
+    limit_registration_ip(client_ip)
+    create_account(data.full_name, data.email, data.username, data.password, db)
+    return {"message": "Tạo tài khoản thành công. Hãy đăng nhập bằng mật khẩu bạn vừa đặt."}
 
 
 @app.post("/api/auth/verify-email")

@@ -17,11 +17,13 @@ class Settings(BaseSettings):
     cookie_secure: bool = False
     admin_email: str = ""
     google_client_id: str = ""
-    smtp_host: str = ""
+    smtp_host: str = "smtp.gmail.com"
     smtp_port: int = 587
-    smtp_user: str = ""
-    smtp_password: str = ""
+    smtp_user: str = Field(default="", validation_alias=AliasChoices("GMAIL_USER", "SMTP_USER"))
+    smtp_password: str = Field(default="", validation_alias=AliasChoices("GMAIL_APP_PASSWORD", "SMTP_PASSWORD"))
     smtp_from: str = ""
+    app_name: str = "PandaCode"
+    login_url: str = "http://localhost:5173/login"
     cors_origins: str = "http://localhost:5173"
     max_zip_bytes: int = 50 * 1024 * 1024
     max_testcases_per_problem: int = Field(default=30, ge=1, le=1000)

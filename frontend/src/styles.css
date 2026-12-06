@@ -18,3 +18,5 @@
 .submission-row{cursor:pointer;background:#fafafa;border-radius:0}.submission-row:hover,.submission-row:focus-visible{background:#f1f5f2;outline:1px solid #b8cbbd}.submission-title{color:#0645a8;font-size:18px;font-weight:700}.submission-sub a{color:#0645a8;font-weight:700}
 .sort-header{border:0;background:transparent;color:inherit;font-weight:inherit;font-size:inherit;white-space:nowrap}.sort-header span{color:#6dff9d;margin-left:4px}
  .login-code-input{width:100%;height:46px;margin:7px 0 4px;padding:8px 12px;border:1px solid #aaa;border-radius:5px;font-size:20px;letter-spacing:5px}.login-card>small{display:block;color:#a55b00;margin:2px 0 6px}
+.google-login-error{margin-top:14px;font-size:13px;line-height:1.45}
+.google-login{display:flex;justify-content:center;min-height:42px}.google-login>div{width:100%;display:flex;justify-content:center}.login-divider{display:flex;align-items:center;gap:10px;margin:10px 0 16px;color:#777;font-size:13px}.login-divider:before,.login-divider:after{content:"";height:1px;background:#ddd;flex:1}.google-login-error{margin:12px 0;font-size:13px;line-height:1.45}

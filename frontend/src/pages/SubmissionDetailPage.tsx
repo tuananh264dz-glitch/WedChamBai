@@ -9,6 +9,7 @@ import Loading from "../components/Loading";
 import PandaMood from "../components/PandaMood";
 import VerdictBadge from "../components/VerdictBadge";
 import { getSubmission, getSubmissionAttempts, type SubmissionAttempt } from "../lib/api";
+import { useAuth } from "../lib/auth";
 import type { SubmissionDetail } from "../lib/types";
 import "./SubmissionDetailPage.css";
 
@@ -17,6 +18,7 @@ const terminal = new Set(["AC", "WA", "TLE", "MLE", "RE", "CE"]);
 const progressText: Record<string, string> = { QUEUED: "Đang chờ", COMPILING: "Đang biên dịch", TESTING: "Đang chạy test" };
 
 export default function SubmissionDetailPage() {
+  const { user } = useAuth();
   const { id = "0" } = useParams();
   const [searchParams] = useSearchParams();
   const [submission, setSubmission] = useState<SubmissionDetail | null>(null);
@@ -25,6 +27,7 @@ export default function SubmissionDetailPage() {
   const [error, setError] = useState("");
   const [tab, setTab] = useState<"result" | "source">(() => new URLSearchParams(window.location.search).get("code") === "true" ? "source" : "result");
   const [copied, setCopied] = useState(false);
+  const canViewCode = Boolean(user && submission && (user.is_admin || user.username === submission.username));
 
   useEffect(() => {
     let active = true;
@@ -49,11 +52,14 @@ export default function SubmissionDetailPage() {
     if (searchParams.get("code") === "true") setTab("source");
   }, [searchParams]);
   useEffect(() => {
-    if (tab !== "source") return;
+    if (tab === "source" && submission && !canViewCode) setTab("result");
+  }, [tab, submission, canViewCode]);
+  useEffect(() => {
+    if (tab !== "source" || !canViewCode) return;
     setSourceError("");
     void getSubmission(Number(id), true).then(value => setSubmission(previous => previous ? { ...previous, code: value.code } : value))
       .catch(e => setSourceError(e instanceof Error ? e.message : "Không tải được mã nguồn."));
-  }, [id, tab]);
+  }, [id, tab, canViewCode]);
 
   if (error) return <div className="error-card">{error}</div>;
   if (!submission) return <Loading label="Đang tải bài nộp..." />;
@@ -87,7 +93,7 @@ export default function SubmissionDetailPage() {
 
     <nav className="submission-tabs" aria-label="Nội dung bài nộp">
       <button className={tab === "result" ? "selected" : ""} onClick={() => setTab("result")}><Check size={15} /> Xem kết quả</button>
-      <button className={tab === "source" ? "selected" : ""} onClick={() => void openSource()}><FileCode2 size={15} /> Xem mã nguồn thô</button>
+      {canViewCode && <button className={tab === "source" ? "selected" : ""} onClick={() => void openSource()}><FileCode2 size={15} /> Xem mã nguồn thô</button>}
       <Link className="secondary-button" to="/submissions"><ArrowLeft size={15} /> Danh sách bài nộp</Link>
     </nav>
 

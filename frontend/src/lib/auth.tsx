@@ -1,13 +1,11 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { confirmAccount, getAuthMe, login as loginRequest, loginGoogle, logout, registerAccount, resendAccountCode, type AuthUser } from "./api";
+import { getAuthMe, login as loginRequest, loginGoogle, logout, registerAccount, type AuthUser } from "./api";
 
 type AuthContextValue = {
   user: AuthUser | null;
   ready: boolean;
-  signIn: (identifier: string, password: string) => Promise<void>;
-  register: (email: string, username: string, password: string) => Promise<{ delivery: "email" | "development" }>;
-  confirm: (email: string, code: string) => Promise<void>;
-  resend: (email: string, username: string, password: string) => Promise<{ delivery: "email" | "development" }>;
+  signIn: (identifier: string, password: string) => Promise<{ must_change_password: boolean }>;
+  register: (fullName: string, email: string, username: string, password: string) => Promise<{ message: string }>;
   googleSignIn: (credential: string) => Promise<void>;
   refresh: () => Promise<void>;
   signOut: () => Promise<void>;
@@ -28,10 +26,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const refreshUser = async () => setUser(await getAuthMe());
   const value = useMemo<AuthContextValue>(() => ({
     user, ready,
-    async signIn(identifier, password) { await loginRequest(identifier, password); await refreshUser(); },
-    async register(email, username, password) { return registerAccount(email, username, password); },
-    async confirm(email, code) { await confirmAccount(email, code); await refreshUser(); },
-    async resend(email, username, password) { return resendAccountCode(email, username, password); },
+    async signIn(identifier, password) { const result = await loginRequest(identifier, password); await refreshUser(); return result; },
+    async register(fullName, email, username, password) { return registerAccount(fullName, email, username, password); },
     async googleSignIn(credential) { await loginGoogle(credential); await refreshUser(); },
     refresh: refreshUser,
     async signOut() { try { await logout(); } finally { setUser(null); } },

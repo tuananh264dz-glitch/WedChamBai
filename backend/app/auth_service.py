@@ -20,6 +20,7 @@ from app.security import create_access_token
 logger = logging.getLogger("pandacode.auth")
 _lock = threading.Lock()
 _pending: dict[str, dict] = {}
+_registration_attempts: dict[str, list[float]] = {}
 
 
 def _expire_pending_codes() -> None:
@@ -53,6 +54,16 @@ def password_matches(password: str, encoded: str | None) -> bool:
     return verify_password(password, encoded)
 
 
+def limit_registration_ip(client_ip: str) -> None:
+    now = time.monotonic()
+    with _lock:
+        recent = [at for at in _registration_attempts.get(client_ip, []) if now - at < 60]
+        if len(recent) >= 5:
+            raise HTTPException(status_code=429, detail="Bạn đăng ký quá nhanh. Hãy thử lại sau một phút.")
+        recent.append(now)
+        _registration_attempts[client_ip] = recent
+
+
 def _code_digest(email: str, code: str) -> str:
     key = get_settings().auth_secret.encode("utf-8")
     return hmac.digest(key, f"{email}:{code}".encode("utf-8"), "sha256").hex()
@@ -76,35 +87,22 @@ def _send_code(email: str, code: str) -> bool:
     return True
 
 
-def start_registration(email: str, username: str, password: str, db: Session) -> bool:
+def create_account(full_name: str, email: str, username: str, password: str, db: Session) -> None:
     email = email.strip().lower()
     username = username.strip().lower()
-    if "@" not in email or email.startswith("@") or email.endswith("@"):
-        raise HTTPException(status_code=422, detail="Email chưa đúng định dạng.")
+    full_name = full_name.strip()
     if db.scalar(select(User.id).where(func.lower(User.email) == email)):
         raise HTTPException(status_code=409, detail="Email này đã được đăng ký.")
     if db.scalar(select(User.id).where(func.lower(User.username) == username)):
         raise HTTPException(status_code=409, detail="Tên đăng nhập đã tồn tại.")
-    now = datetime.now(timezone.utc)
-    with _lock:
-        for key in [key for key, item in _pending.items() if item["expires"] <= now]:
-            del _pending[key]
-        pending = _pending.get(email)
-        if pending and (now - pending["sent_at"]).total_seconds() < 60:
-            raise HTTPException(status_code=429, detail="Hãy đợi 60 giây trước khi gửi mã mới.")
-        if pending is None and len(_pending) >= 5000:
-            raise HTTPException(status_code=503, detail="Máy chủ đang có quá nhiều mã chờ. Hãy thử lại sau.")
-        code = f"{secrets.randbelow(1_000_000):06d}"
-        _pending[email] = {"username": username, "password_hash": password_hash(password),
-            "code_hash": _code_digest(email, code), "sent_at": now, "expires": now + timedelta(minutes=5), "tries": 0}
+    user = User(username=username, display_name=full_name, email=email,
+        password_hash=password_hash(password), must_change_password=False, role="member")
     try:
-        return _send_code(email, code)
-    except Exception as exc:
-        with _lock:
-            _pending.pop(email, None)
-        raise HTTPException(status_code=502, detail=f"Không gửi được email xác nhận: {exc}") from exc
-
-
+        db.add(user)
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Email hoặc tên đăng nhập đã được sử dụng.") from exc
 def start_email_verification(email: str, user: User) -> bool:
     email = email.strip().lower()
     if email != user.email.strip().lower():
@@ -127,42 +125,6 @@ def start_email_verification(email: str, user: User) -> bool:
         with _lock:
             _pending.pop(email, None)
         raise HTTPException(status_code=502, detail=f"Không gửi được email xác nhận: {exc}") from exc
-
-
-def confirm_registration(email: str, code: str, db: Session) -> User:
-    email = email.strip().lower()
-    now = datetime.now(timezone.utc)
-    with _lock:
-        pending = _pending.get(email)
-        if not pending:
-            raise HTTPException(status_code=400, detail="Mã không tồn tại hoặc đã hết hạn. Hãy gửi mã mới.")
-        if pending["expires"] <= now:
-            del _pending[email]
-            raise HTTPException(status_code=400, detail="Mã xác nhận đã hết hạn. Hãy gửi mã mới.")
-        if not hmac.compare_digest(pending["code_hash"], _code_digest(email, code)):
-            pending["tries"] += 1
-            if pending["tries"] >= 5:
-                del _pending[email]
-                raise HTTPException(status_code=400, detail="Bạn đã nhập sai 5 lần. Mã đã bị hủy.")
-            raise HTTPException(status_code=400, detail=f"Mã không chính xác. Còn {5-pending['tries']} lần thử.")
-        if pending.get("intent") == "verify":
-            raise HTTPException(status_code=400, detail="Mã này dùng để xác thực email trong phần hồ sơ.")
-        saved = dict(pending)
-        del _pending[email]
-    if db.bind.dialect.name == "sqlite":
-        db.connection().exec_driver_sql("BEGIN IMMEDIATE")
-    if db.scalar(select(User.id).where(func.lower(User.email) == email)):
-        raise HTTPException(status_code=409, detail="Email này đã được đăng ký.")
-    user = User(username=saved["username"], display_name=saved["username"], email=email,
-        email_verified_at=now, password_hash=saved["password_hash"], role="member")
-    db.add(user)
-    try:
-        db.commit()
-    except IntegrityError as exc:
-        db.rollback()
-        raise HTTPException(status_code=409, detail="Email hoặc tên đăng nhập đã được sử dụng.") from exc
-    db.refresh(user)
-    return user
 
 
 def confirm_email_verification(email: str, code: str, user: User, db: Session) -> User:

@@ -1,7 +1,8 @@
 from datetime import datetime
+import re
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class LoginRequest(BaseModel):
@@ -10,15 +11,27 @@ class LoginRequest(BaseModel):
     password: str = Field(min_length=1, max_length=256)
 
 
-class RegistrationRequest(BaseModel):
+class AccountRegistrationRequest(BaseModel):
+    full_name: str = Field(min_length=1, max_length=80)
     email: str = Field(min_length=5, max_length=254)
     username: str = Field(min_length=3, max_length=32, pattern=r"^[a-z0-9_]+$")
     password: str = Field(min_length=8, max_length=72)
 
+    @field_validator("email")
+    @classmethod
+    def valid_email(cls, value: str) -> str:
+        value = value.strip().lower()
+        if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", value):
+            raise ValueError("Email chưa đúng định dạng.")
+        return value
 
-class RegistrationCode(BaseModel):
-    email: str = Field(min_length=5, max_length=254)
-    code: str = Field(pattern=r"^\d{6}$")
+    @field_validator("full_name")
+    @classmethod
+    def valid_full_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Họ và tên không được để trống.")
+        return value
 
 
 class GoogleLogin(BaseModel):
