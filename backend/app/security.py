@@ -5,7 +5,7 @@ import secrets
 from datetime import datetime, timedelta, timezone
 
 import jwt
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.config import get_settings
@@ -36,26 +36,22 @@ def verify_password(password: str, encoded: str) -> bool:
 
 def create_access_token(username: str = "owner") -> str:
     settings = get_settings()
-    expires = datetime.now(timezone.utc) + timedelta(minutes=settings.access_token_minutes)
+    expires = datetime.now(timezone.utc) + timedelta(days=7)
     return jwt.encode({"sub": username, "exp": expires}, settings.auth_secret, algorithm="HS256")
 
 
-def require_user(credentials: HTTPAuthorizationCredentials | None = Depends(bearer)) -> str:
-    if not credentials:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Bearer token required")
+def require_user(request: Request, credentials: HTTPAuthorizationCredentials | None = Depends(bearer)) -> str:
+    token = request.cookies.get("pandacode_session") or (credentials.credentials if credentials else None)
+    if not token:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Đăng nhập để tiếp tục.")
     try:
-        claims = jwt.decode(credentials.credentials, get_settings().auth_secret, algorithms=["HS256"])
+        claims = jwt.decode(token, get_settings().auth_secret, algorithms=["HS256"])
         subject = claims.get("sub")
         if not isinstance(subject, str) or not subject:
             raise ValueError("missing subject")
         return subject
     except (jwt.PyJWTError, ValueError):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired token")
-
-
-def require_owner(username: str = Depends(require_user)):
-    if username != "owner":
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Owner account required")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Phiên đăng nhập không hợp lệ hoặc đã hết hạn.")
 
 
 def require_judge(authorization: str | None):

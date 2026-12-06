@@ -3,16 +3,13 @@ import type { ActivityDay, AppearanceSettings, BulkImportPreview, BulkImportResu
 const base = (import.meta.env.VITE_API_BASE as string | undefined) ?? "";
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const token = localStorage.getItem("oj-token");
   const headers = new Headers(init.headers);
-  if (token) headers.set("Authorization", `Bearer ${token}`);
   if (init.body && !(init.body instanceof FormData)) headers.set("Content-Type", "application/json");
-  const response = await fetch(`${base}${path}`, { ...init, headers });
+  const response = await fetch(`${base}${path}`, { ...init, headers, credentials: "include" });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
     const detail = errorMessage(body.detail);
-    if (response.status === 401 && path !== "/api/auth/login" && detail !== "Owner account required") {
-      localStorage.removeItem("oj-token");
+    if (response.status === 401 && !path.startsWith("/api/auth/")) {
       window.dispatchEvent(new Event("pandacode-auth-expired"));
     }
     throw new Error(detail || `API lỗi (${response.status})`);
@@ -34,10 +31,19 @@ function errorMessage(value: unknown): string {
 }
 
 export async function login(username: string, password: string) {
-  return request<{ access_token: string; token_type: string }>("/api/auth/login", {
-    method: "POST", body: JSON.stringify({ username, password }),
+  return request<{ username: string; display_name: string }>("/api/auth/login", {
+    method: "POST", body: JSON.stringify({ identifier: username, password }),
   });
 }
+export const getAuthMe = () => request<AuthUser>("/api/auth/me");
+export const logout = () => request<void>("/api/auth/logout", { method: "POST" });
+export const registerAccount = (email: string, username: string, password: string) => request<{ message: string; delivery: "email" | "development" }>("/api/auth/register", { method: "POST", body: JSON.stringify({ email, username, password }) });
+export const confirmAccount = (email: string, code: string) => request<{ username: string }>("/api/auth/register/confirm", { method: "POST", body: JSON.stringify({ email, code }) });
+export const resendAccountCode = (email: string, username: string, password: string) => request<{ message: string; delivery: "email" | "development" }>("/api/auth/register/resend", { method: "POST", body: JSON.stringify({ email, username, password }) });
+export const loginGoogle = (credential: string) => request<{ username: string }>("/api/auth/google", { method: "POST", body: JSON.stringify({ credential }) });
+export const requestEmailVerification = () => request<{ message: string }>("/api/auth/verify-email", { method: "POST" });
+export const confirmEmailVerification = (email: string, code: string) => request<{ email: string; is_admin: boolean }>("/api/auth/verify-email/confirm", { method: "POST", body: JSON.stringify({ email, code }) });
+export type AuthUser = { id: number; username: string; display_name: string; email: string | null; avatar_url: string | null; is_admin: boolean };
 
 export const getProblems = (q = "") => request<Problem[]>(`/api/problems?limit=100${q ? `&q=${encodeURIComponent(q)}` : ""}`);
 export const getProblemPage = (params: { q: string; page: number; limit: number; sort: string; order: "asc" | "desc"; tag: string; difficulty: string; hideSolved: boolean }) => {
@@ -75,6 +81,8 @@ export const getUserActivity = (username: string, from: string, to: string) => r
 export const getUserPointsHistory = (username: string, from: string, to: string) => request<PointHistoryDay[]>(`/api/users/${encodeURIComponent(username)}/points-history?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
 export const getPointsHistory = (from: string, to: string) => request<PointHistoryDay[]>(`/api/stats/points-history?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
 export const getSubmission = (id: number, includeCode = false) => request<SubmissionDetail>(`/api/submissions/${id}${includeCode ? "?include_code=true" : ""}`);
+export type SubmissionAttempt = { id: number; attempt_no: number; verdict: string; score: number; language: string; created_at: string };
+export const getSubmissionAttempts = (id: number) => request<SubmissionAttempt[]>(`/api/submissions/${id}/attempts`);
 export const submitCode = (problem_slug: string, language: Language, code: string) =>
   request<{ id: number; verdict: string }>("/api/submissions", {
     method: "POST", body: JSON.stringify({ problem_slug, language, code }),
@@ -113,8 +121,7 @@ export const replaceTestcaseFile = (slug: string, idx: number, field: "input" | 
 };
 
 async function downloadFile(path: string, fallback: string) {
-  const token = localStorage.getItem("oj-token");
-  const response = await fetch(`${base}${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+  const response = await fetch(`${base}${path}`, { credentials: "include" });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
     throw new Error(errorMessage(body.detail) || `API lỗi (${response.status})`);
@@ -148,13 +155,10 @@ export const previewBulkZip = (file: File) => uploadBulkZip("/api/import/problem
 export const importBulkZip = (file: File) => uploadBulkZip("/api/import/problems/zip", file) as Promise<BulkImportResult>;
 
 export async function downloadBackup() {
-  const headers = new Headers();
-  const token = localStorage.getItem("oj-token");
-  if (token) headers.set("Authorization", `Bearer ${token}`);
-  const response = await fetch(`${base}/api/admin/backup`, { headers });
+  const response = await fetch(`${base}/api/admin/backup`, { credentials: "include" });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
-    throw new Error(body.detail ?? `API lỗi (${response.status})`);
+    throw new Error(errorMessage(body.detail) || `API lỗi (${response.status})`);
   }
   return response.blob();
 }

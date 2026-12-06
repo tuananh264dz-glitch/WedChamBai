@@ -1,7 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -10,10 +10,18 @@ class Settings(BaseSettings):
 
     database_url: str = "sqlite:///./data/online_judge.db"
     storage_dir: Path = Path("./data/objects")
-    admin_password: str = Field(min_length=1)
-    auth_secret: str = Field(min_length=32)
+    admin_password: str = ""
+    auth_secret: str = Field(min_length=32, validation_alias=AliasChoices("SECRET_KEY", "AUTH_SECRET"))
     judge_secret: str = Field(min_length=32)
-    access_token_minutes: int = 720
+    access_token_minutes: int = 10080
+    cookie_secure: bool = False
+    admin_email: str = ""
+    google_client_id: str = ""
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = ""
     cors_origins: str = "http://localhost:5173"
     max_zip_bytes: int = 50 * 1024 * 1024
     max_testcases_per_problem: int = Field(default=30, ge=1, le=1000)

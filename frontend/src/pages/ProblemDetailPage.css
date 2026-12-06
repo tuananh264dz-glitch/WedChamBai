@@ -6,3 +6,4 @@
   .problem-export-actions { justify-content: flex-end; }
   .problem-export-actions button { font-size: 13px; padding-inline: 8px; }
 }
+.my-problem-submissions{margin-top:18px;padding:12px;border:1px solid #d3ddd5;background:#fff9;border-radius:5px}.my-problem-submissions h3{margin:0 0 8px;font-size:16px}.my-problem-submissions>a{display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-top:1px solid #e0e5e1;font-size:13px}

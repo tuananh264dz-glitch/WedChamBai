@@ -28,3 +28,4 @@ backend/data/
 *.log
 *.tsbuildinfo
 backend/generation_migration_check.db
+storage/

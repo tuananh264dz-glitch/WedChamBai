@@ -1,5 +1,5 @@
 import { lazy, Suspense } from "react";
-import { Navigate, Route, Routes } from "react-router-dom";
+import { Navigate, Outlet, Route, Routes } from "react-router-dom";
 import SiteLayout from "./components/SiteLayout";
 import LoginPage from "./pages/LoginPage";
 import Loading from "./components/Loading";
@@ -18,14 +18,23 @@ const SubmissionsPage = lazy(() => import("./pages/SubmissionsPage"));
 const UsersPage = lazy(() => import("./pages/UsersPage"));
 
 function RequireAuth() {
-  const { token } = useAuth();
-  return token ? <SiteLayout /> : <Navigate to="/login" replace />;
+  const { user, ready } = useAuth();
+  if (!ready) return <main className="page-shell"><Loading /></main>;
+  return user ? <SiteLayout /> : <Navigate to="/login" replace />;
+}
+
+function RequireAdmin() {
+  const { user } = useAuth();
+  return user?.is_admin ? <Outlet /> : <Navigate to="/problems" replace />;
 }
 
 export default function App() {
-  const { token } = useAuth();
+  const { user, ready } = useAuth();
+  if (!ready) return <main className="page-shell"><Loading /></main>;
   return <Suspense fallback={<main className="page-shell"><Loading /></main>}><Routes>
-    <Route path="/login" element={token ? <Navigate to="/problems" replace /> : <LoginPage />} />
+    <Route element={<SiteLayout />}>
+      <Route path="/login" element={user ? <Navigate to="/problems" replace /> : <LoginPage />} />
+    </Route>
     <Route element={<RequireAuth />}>
       <Route index element={<Navigate to="/problems" replace />} />
       <Route path="/problems" element={<ProblemsPage />} />
@@ -39,12 +48,14 @@ export default function App() {
       <Route path="/user/:username" element={<ProfilePage />} />
       <Route path="/settings" element={<SettingsPage />} />
       <Route path="/stats" element={<StatsPage />} />
-      <Route path="/admin" element={<AdminPage />} />
-      <Route path="/admin/import" element={<ImportPdfPage />} />
+      <Route element={<RequireAdmin />}>
+        <Route path="/admin" element={<AdminPage />} />
+        <Route path="/admin/import" element={<ImportPdfPage />} />
+      </Route>
       <Route path="/contests" element={<Placeholder title="Các kỳ thi" />} />
       <Route path="/about" element={<Placeholder title="Về PandaCode" />} />
     </Route>
-    <Route path="*" element={<Navigate to={token ? "/problems" : "/login"} replace />} />
+    <Route path="*" element={<Navigate to={user ? "/problems" : "/login"} replace />} />
   </Routes></Suspense>;
 }
 

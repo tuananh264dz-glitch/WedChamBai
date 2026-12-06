@@ -4,8 +4,9 @@ import { BookOpen, Check, Clock3, Code2, Download, FileText, HardDrive, Send, Te
 import Loading from "../components/Loading";
 import Markdown from "../components/Markdown";
 import CodeEditor, { starterCode } from "../components/CodeEditor";
-import { downloadProblemZip, getProblem, submitCode } from "../lib/api";
-import type { Language, Problem } from "../lib/types";
+import { downloadProblemZip, getProblem, getSubmissions, submitCode } from "../lib/api";
+import type { Language, Problem, Submission } from "../lib/types";
+import { useAuth } from "../lib/auth";
 import "./ProblemDetailPage.css";
 
 const languageNames: Record<Language, string> = { cpp17: "C++17", python3: "Python 3", java: "Java" };
@@ -13,7 +14,9 @@ const languageNames: Record<Language, string> = { cpp17: "C++17", python3: "Pyth
 export default function ProblemDetailPage() {
   const { slug = "" } = useParams();
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [problem, setProblem] = useState<Problem | null>(null);
+  const [mySubmissions, setMySubmissions] = useState<Submission[]>([]);
   const [language, setLanguage] = useState<Language>("cpp17");
   const [code, setCode] = useState(() => starterCode("cpp17"));
   const [busy, setBusy] = useState(false);
@@ -26,6 +29,13 @@ export default function ProblemDetailPage() {
     getProblem(slug).then(p => active && setProblem(p)).catch(e => active && setError(e instanceof Error ? e.message : "Không tải được đề bài"));
     return () => { active = false; };
   }, [slug]);
+
+  useEffect(() => {
+    if (!user || !slug) return;
+    void getSubmissions(`&problem_slug=${encodeURIComponent(slug)}`).then(rows =>
+      setMySubmissions(rows.filter(row => row.username === user.username).sort((a, b) => b.id - a.id))
+    ).catch(() => setMySubmissions([]));
+  }, [slug, user]);
 
   async function sendSubmission() {
     if (!problem || busy) return;
@@ -82,6 +92,7 @@ export default function ProblemDetailPage() {
       <aside className="problem-side">
         <button className="primary-button side-submit" onClick={() => document.querySelector("#submit")?.scrollIntoView({ behavior: "smooth" })}><Send size={16} /> Gửi bài giải</button>
         <div className="side-links"><Link to={`/submissions?problem=${problem.slug}`}>Danh sách bài nộp</Link><Link to={`/submissions?problem=${problem.slug}&verdict=AC`}>Bài nộp tốt nhất</Link></div>
+        {mySubmissions.length > 0 && <section className="my-problem-submissions"><h3>Các lần nộp của bạn</h3>{mySubmissions.map(item => <Link key={item.id} to={`/submissions/${item.id}`}><span>Lần {item.attempt_no ?? mySubmissions.length}</span><b>{item.verdict}</b><span>{item.score}/{item.total_points}</span></Link>)}</section>}
         <div className="problem-facts"><b><Trophy size={16} /> Tổng điểm:</b><span>{problem.total_points}</span><b><Clock3 size={16} /> Thời gian:</b><span>{(problem.time_limit_ms / 1000).toFixed(1)}s</span><b><HardDrive size={16} /> Bộ nhớ:</b><span>{problem.memory_limit_mb}M</span><b><Terminal size={16} /> Input:</b><span>stdin</span><b><FileText size={16} /> Output:</b><span>stdout</span></div>
         <div className="problem-facts source-fact"><b><BookOpen size={16} /> Nguồn bài:</b><span>PandaCode</span><b>Ngôn ngữ cho phép</b><span>C, C++, Java, Python</span></div>
       </aside>

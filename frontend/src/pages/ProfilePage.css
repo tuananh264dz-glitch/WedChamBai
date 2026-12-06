@@ -84,3 +84,4 @@ html[data-theme="dark"] .profile-title-tabs nav a:hover { background:#223027; }
 html[data-theme="dark"] .profile-legacy-main .profile-section h2 { border-color:#435047; }
 @media(max-width:900px) { .profile-title-tabs { align-items:flex-start; flex-direction:column; } .profile-title-tabs nav { width:100%; overflow:auto; } .profile-legacy-layout { grid-template-columns:120px minmax(0,1fr); gap:12px; } }
 @media(max-width:600px) { .profile-title-tabs nav a,.profile-create-blog { padding:8px; font-size:12px; } .profile-legacy-layout { grid-template-columns:1fr; } .profile-legacy-sidebar { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px 10px; } .profile-legacy-sidebar .profile-avatar { grid-row:span 3; } .profile-activity-section .activity-heatmap { min-width:980px; } }
+.rating-chart{width:100%;min-height:280px}.profile-rating-section{margin-top:10px!important}.profile-rating-section .recharts-wrapper{font-size:12px}

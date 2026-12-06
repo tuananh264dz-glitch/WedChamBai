@@ -17,12 +17,16 @@ export default function SubmissionsPage() {
   const [language, setLanguage] = useState("Tất cả");
   const [problem, setProblem] = useState(searchParams.get("problem") ?? "");
   const [day, setDay] = useState(searchParams.get("date") ?? "");
+  const [username] = useState(searchParams.get("username") ?? "");
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
 
   useEffect(() => {
-    getSubmissions(day ? `&date=${encodeURIComponent(day)}` : "").then(setAll).finally(() => setLoading(false));
-  }, [day]);
+    const params = new URLSearchParams();
+    if (day) params.set("date", day);
+    if (username) params.set("username", username);
+    getSubmissions(params.size ? `&${params}` : "").then(setAll).finally(() => setLoading(false));
+  }, [day, username]);
 
   const filtered = all.filter(s => (status === "Tất cả" || s.verdict === status) &&
     (language === "Tất cả" || s.language === language) &&

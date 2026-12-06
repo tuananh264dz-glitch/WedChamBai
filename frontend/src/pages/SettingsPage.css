@@ -33,3 +33,4 @@ html[data-theme="dark"] .settings-avatar-row>small,html[data-theme="dark"] .sett
 html[data-theme="dark"] .settings-profile-form input,html[data-theme="dark"] .settings-profile-form textarea { background: #18221b; color: #e6eee7; border-color: #4b5d50; }
 @media(max-width:700px) { .background-presets { grid-template-columns: repeat(2, minmax(0,1fr)); } }
 @media(max-width:430px) { .background-presets { grid-template-columns: 1fr; } .settings-avatar-row { align-items: flex-start; } }
+.email-verification{display:grid;gap:8px;padding:10px;border:1px solid #e2c76d;background:#fff9e5;border-radius:5px}.email-verification p{margin:0}.email-verification form{display:flex;gap:8px}.email-verification input{max-width:180px;height:40px;padding:7px;border:1px solid #bcbcbc;border-radius:4px}

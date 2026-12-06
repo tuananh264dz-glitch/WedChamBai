@@ -5,8 +5,29 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class LoginRequest(BaseModel):
-    username: str = Field(default="owner", min_length=1, max_length=40)
-    password: str
+    username: str | None = Field(default=None, min_length=1, max_length=254)
+    identifier: str | None = Field(default=None, min_length=1, max_length=254)
+    password: str = Field(min_length=1, max_length=256)
+
+
+class RegistrationRequest(BaseModel):
+    email: str = Field(min_length=5, max_length=254)
+    username: str = Field(min_length=3, max_length=32, pattern=r"^[a-z0-9_]+$")
+    password: str = Field(min_length=8, max_length=72)
+
+
+class RegistrationCode(BaseModel):
+    email: str = Field(min_length=5, max_length=254)
+    code: str = Field(pattern=r"^\d{6}$")
+
+
+class GoogleLogin(BaseModel):
+    credential: str = Field(min_length=20)
+
+
+class EmailVerificationCode(BaseModel):
+    email: str = Field(min_length=5, max_length=254)
+    code: str = Field(pattern=r"^\d{6}$")
 
 
 class UserCreate(BaseModel):
@@ -40,11 +61,6 @@ class PasswordUpdate(BaseModel):
 
 class BackgroundUpdate(BaseModel):
     preset: Literal["bamboo-gradient", "bamboo-forest", "night", "custom"]
-
-
-class TokenResponse(BaseModel):
-    access_token: str
-    token_type: str = "bearer"
 
 
 class ProblemCreate(BaseModel):

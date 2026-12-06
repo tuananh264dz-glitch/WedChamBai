@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import CodeMirror from "@uiw/react-codemirror";
 import { cpp } from "@codemirror/lang-cpp";
 import { java } from "@codemirror/lang-java";
@@ -8,7 +8,7 @@ import { ArrowLeft, Check, Copy, FileCode2 } from "lucide-react";
 import Loading from "../components/Loading";
 import PandaMood from "../components/PandaMood";
 import VerdictBadge from "../components/VerdictBadge";
-import { getSubmission } from "../lib/api";
+import { getSubmission, getSubmissionAttempts, type SubmissionAttempt } from "../lib/api";
 import type { SubmissionDetail } from "../lib/types";
 import "./SubmissionDetailPage.css";
 
@@ -18,20 +18,21 @@ const progressText: Record<string, string> = { QUEUED: "Đang chờ", COMPILING:
 
 export default function SubmissionDetailPage() {
   const { id = "0" } = useParams();
+  const [searchParams] = useSearchParams();
   const [submission, setSubmission] = useState<SubmissionDetail | null>(null);
+  const [attempts, setAttempts] = useState<SubmissionAttempt[]>([]);
+  const [sourceError, setSourceError] = useState("");
   const [error, setError] = useState("");
-  const [tab, setTab] = useState<"result" | "source">("result");
+  const [tab, setTab] = useState<"result" | "source">(() => new URLSearchParams(window.location.search).get("code") === "true" ? "source" : "result");
   const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     let active = true;
     let timer = 0;
-    let first = true;
     setSubmission(null); setError("");
     const refresh = async () => {
       try {
-        const next = await getSubmission(Number(id), first);
-        first = false;
+        const next = await getSubmission(Number(id), false);
         if (!active) return;
         setSubmission(previous => ({ ...next, code: next.code ?? previous?.code }));
         if (!terminal.has(next.verdict)) timer = window.setTimeout(refresh, 1000);
@@ -42,6 +43,17 @@ export default function SubmissionDetailPage() {
     void refresh();
     return () => { active = false; window.clearTimeout(timer); };
   }, [id]);
+
+  useEffect(() => { void getSubmissionAttempts(Number(id)).then(setAttempts).catch(() => setAttempts([])); }, [id, submission?.verdict]);
+  useEffect(() => {
+    if (searchParams.get("code") === "true") setTab("source");
+  }, [searchParams]);
+  useEffect(() => {
+    if (tab !== "source") return;
+    setSourceError("");
+    void getSubmission(Number(id), true).then(value => setSubmission(previous => previous ? { ...previous, code: value.code } : value))
+      .catch(e => setSourceError(e instanceof Error ? e.message : "Không tải được mã nguồn."));
+  }, [id, tab]);
 
   if (error) return <div className="error-card">{error}</div>;
   if (!submission) return <Loading label="Đang tải bài nộp..." />;
@@ -62,15 +74,20 @@ export default function SubmissionDetailPage() {
     catch { setError("Không truy cập được clipboard; hãy chọn và sao chép mã nguồn."); }
   }
 
+  async function openSource() {
+    setTab("source"); setSourceError("");
+  }
+
   return <>
     <header className="submission-page-heading">
-      <div><h1>Bài nộp <Link to={`/problem/${submission.problem_slug}`}>{submission.problem_title ?? submission.problem_slug}</Link> của chủ hệ thống</h1></div>
+      <div><h1>Bài nộp <Link to={`/problem/${submission.problem_slug}`}>{submission.problem_title ?? submission.problem_slug}</Link> của <Link to={`/user/${submission.username}`}>{submission.username}</Link></h1></div>
       <div className="submission-meta"><span>{new Date(submission.created_at).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" })}</span><span>{languageNames[submission.language] ?? submission.language}</span></div>
     </header>
+    {attempts.length > 1 && <nav className="submission-attempts" aria-label="Các lần làm">{attempts.map(attempt => <Link key={attempt.id} className={attempt.id === submission.id ? "current" : ""} to={`/submissions/${attempt.id}`}>Lần {attempt.attempt_no} · {attempt.id === submission.id ? submission.verdict : attempt.verdict}</Link>)}</nav>}
 
     <nav className="submission-tabs" aria-label="Nội dung bài nộp">
       <button className={tab === "result" ? "selected" : ""} onClick={() => setTab("result")}><Check size={15} /> Xem kết quả</button>
-      <button className={tab === "source" ? "selected" : ""} onClick={() => setTab("source")}><FileCode2 size={15} /> Xem mã nguồn thô</button>
+      <button className={tab === "source" ? "selected" : ""} onClick={() => void openSource()}><FileCode2 size={15} /> Xem mã nguồn thô</button>
       <Link className="secondary-button" to="/submissions"><ArrowLeft size={15} /> Danh sách bài nộp</Link>
     </nav>
 
@@ -106,7 +123,7 @@ export default function SubmissionDetailPage() {
       </div>
     </section> : <section className="submission-detail-card source-tab-panel">
       <div className="source-tab-toolbar"><div><h2>Mã nguồn thô</h2><span>{submission.code?.split("\n").length ?? 0} dòng · {languageNames[submission.language] ?? submission.language}</span></div><button className="secondary-button" onClick={() => void copySource()}>{copied ? <Check size={15} /> : <Copy size={15} />}{copied ? "Đã copy" : "Copy"}</button></div>
-      {submission.code ? <CodeMirror value={submission.code} height="min(72vh, 850px)" extensions={[languageExtension]} editable={false} readOnly basicSetup={{ lineNumbers: true, foldGutter: true, highlightActiveLine: false, autocompletion: false }} /> : <p className="muted">Không có mã nguồn.</p>}
+      {sourceError ? <div className="error-card">{sourceError}</div> : submission.code ? <CodeMirror value={submission.code} height="min(72vh, 850px)" extensions={[languageExtension]} editable={false} readOnly basicSetup={{ lineNumbers: true, foldGutter: true, highlightActiveLine: false, autocompletion: false }} /> : <p className="muted">Đang tải mã nguồn...</p>}
     </section>}
   </>;
 }

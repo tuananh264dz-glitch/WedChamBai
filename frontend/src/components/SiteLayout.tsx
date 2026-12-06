@@ -20,7 +20,7 @@ const links = [
 ] as const;
 
 export default function SiteLayout() {
-  const { signOut } = useAuth();
+  const { signOut, user } = useAuth();
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const userMenuRef = useRef<HTMLDivElement>(null);
   const [dark, setDark] = useState(() => document.documentElement.dataset.theme === "dark");
@@ -56,19 +56,19 @@ export default function SiteLayout() {
         <b>PandaCode</b>
       </NavLink>
       <nav className="main-nav">
-        {links.map(([to, label]) => <NavLink key={to} to={to} className={({ isActive }) => isActive ? "nav-link active" : "nav-link"}>{label}</NavLink>)}
+        {links.filter(([to]) => !to.startsWith("/admin") || user?.is_admin).map(([to, label]) => <NavLink key={to} to={to} className={({ isActive }) => isActive ? "nav-link active" : "nav-link"}>{label}</NavLink>)}
       </nav>
       <div className="top-actions">
         <button className="icon-button theme-toggle" onClick={toggleTheme} aria-label={dark ? "Bật giao diện sáng" : "Bật giao diện tối"} title={dark ? "Giao diện sáng" : "Giao diện tối"}>{dark ? <Sun size={18} /> : <Moon size={18} />}</button>
         <button className="icon-button notification" aria-label="Thông báo"><TriangleAlert size={18} fill="#ffdb00" stroke="#ffdb00" /><span>1</span></button>
         <button className="flag" aria-label="Tiếng Việt">🇻🇳</button>
         <button className="flag" aria-label="English">🇬🇧</button>
-        <div className="user-menu-wrap" ref={userMenuRef}>
+        {user ? <div className="user-menu-wrap" ref={userMenuRef}>
           <button className="user-menu" aria-expanded={userMenuOpen} onClick={() => setUserMenuOpen(value => !value)}>
-            <span className="avatar">{avatarUrl ? <img src={avatarUrl} alt="" /> : profileName.slice(0, 1)}</span><span>Xin chào, <b>{profileName}</b></span><ChevronDown size={15} />
+            <span className="avatar">{avatarUrl ? <img src={avatarUrl} alt="" /> : (user.username || profileName).slice(0, 1)}</span><span>Xin chào, <b>{user.username}</b></span><ChevronDown size={15} />
           </button>
-          {userMenuOpen && <div className="user-dropdown"><Link to="/settings#profile" onClick={() => setUserMenuOpen(false)}>Chỉnh sửa hồ sơ</Link><button onClick={signOut}>Đăng xuất</button></div>}
-        </div>
+          {userMenuOpen && <div className="user-dropdown"><Link to={`/user/${encodeURIComponent(user.username)}`} onClick={() => setUserMenuOpen(false)}>Hồ sơ của tôi</Link><Link to="/settings#profile" onClick={() => setUserMenuOpen(false)}>Chỉnh sửa hồ sơ</Link><button onClick={() => void signOut()}>Đăng xuất</button></div>}
+        </div> : <Link className="nav-link" to="/login">Đăng nhập</Link>}
       </div>
     </header>
     <main className="page-shell"><Outlet /></main>

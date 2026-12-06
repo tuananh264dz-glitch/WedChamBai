@@ -41,6 +41,7 @@ export type Submission = {
   total_points: number;
   passed_tests: number;
   is_first_ac?: boolean;
+  attempt_no?: number;
   progress_phase: "QUEUED" | "COMPILING" | "TESTING" | "DONE";
   current_test: number;
   total_tests: number;
@@ -69,6 +70,13 @@ export type ProfileSummary = {
   activity_days: number;
   current_streak: number;
   longest_streak: number;
+  rank: number;
+  contests: number;
+  rating: number | null;
+  min_rating: number | null;
+  max_rating: number | null;
+  total_last_year: number;
+  rating_history: { contest_name: string; rating: number; created_at: string }[];
   badges: { id: string; title: string; earned: boolean }[];
 };
 export type AppearanceSettings = {

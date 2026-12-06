@@ -1,6 +1,6 @@
 # PandaCode — backend, judge worker và frontend
 
-PandaCode gồm backend API, judge worker riêng và frontend React. Giao diện gồm đăng nhập, danh sách/lọc bài, đề bài + trình soạn code, bài nộp, thống kê, bảng xếp hạng và quản trị bài/testcase. Navbar có chế độ sáng/tối; lựa chọn được lưu trong trình duyệt. Tài khoản `owner` hiện có vẫn được giữ lại; owner có thể tạo tài khoản thành viên qua `POST /api/admin/users`.
+PandaCode gồm backend API, judge worker riêng và frontend React. Giao diện gồm đăng nhập, danh sách/lọc bài, đề bài + trình soạn code, bài nộp, thống kê, bảng xếp hạng và quản trị bài/testcase. Navbar có chế độ sáng/tối; lựa chọn được lưu trong trình duyệt. Tài khoản cũ và submissions được giữ nguyên qua migration. Người dùng đăng ký bằng email xác nhận OTP hoặc Google; admin là tài khoản đã xác thực có email khớp `ADMIN_EMAIL`.
 
 Trang `/admin/import` nhận PDF (tối đa 15 MB/50 trang), trích văn bản bằng PyMuPDF và đưa bản nháp vào bộ kiểm tra schema. Bạn có thể dùng Claude tùy chọn bằng cách đặt `ANTHROPIC_API_KEY`, hoặc copy prompt rồi dán JSON từ chatbot mà không cần API key. Claude nhận PDF gốc nên có thể đọc cả PDF scan; trích xuất cục bộ sẽ báo khi không có lớp văn bản. Kết quả luôn là bản xem trước nhiều bài để sửa trước khi lưu. PDF không cung cấp testcase; sau khi lưu cần tải ZIP testcase đã kiểm tra ở trang Quản trị. Gọi Claude có thể phát sinh phí API theo tài khoản Anthropic.
 
@@ -48,7 +48,7 @@ Migration `0006_live_submission_results` bổ sung tiến độ, output của te
 
 ### Hồ sơ và lịch hoạt động
 
-Trang **Hồ sơ** (`/profile`) hiển thị số bài AC khác nhau, tổng điểm tốt nhất theo từng bài, số lần nộp, tỉ lệ AC, ngày hoạt động, chuỗi ngày và huy hiệu mốc. Lịch heatmap 1 năm hỗ trợ mở danh sách submission theo ngày; đồ thị điểm đọc lịch sử cộng dồn. Dữ liệu ngày được gom theo múi giờ `Asia/Ho_Chi_Minh` trong bảng `daily_stats`, được backfill khi nâng cấp và cập nhật khi submission hoàn tất (kể cả chấm lại). Email, bio và avatar chưa có trong hồ sơ hiện tại; sẽ được cấu hình ở phần chỉnh sửa hồ sơ.
+Trang `/user/:username` hiển thị điểm tốt nhất theo bài, ngày hoạt động, huy hiệu, heatmap và lịch sử rating. Email chỉ hiện với chủ tài khoản; bio và avatar sửa trong Cài đặt. Dữ liệu ngày dùng múi giờ `Asia/Ho_Chi_Minh` trong `daily_stats`.
 
 Migration `0007_daily_profile_stats` thêm aggregate theo ngày và backfill từ submissions cũ.
 
@@ -101,7 +101,7 @@ docker compose up --build -d backend
 
 Để bật worker sau đó, chạy `docker compose up -d judge`. Khi chạy đầy đủ, judge tự polling queue mỗi 2 giây. Nó tải/cache mỗi object testcase theo hash; image `python:3.12-slim`, `gcc:14-bookworm` và `eclipse-temurin:21-jdk` được tải khi ngôn ngữ đó có bài cần chấm lần đầu. Cache nằm trong volume `judge-cache`.
 
-Giao diện sẽ ở `http://localhost:5173` (có thể đổi bằng `WEB_PORT`); API ở `http://localhost:8000`; Swagger UI ở `http://localhost:8000/docs`. Frontend phục vụ SPA và proxy `/api` nội bộ tới backend. Đăng nhập bằng `ADMIN_PASSWORD` trong `.env`. DB và object storage được lưu trong volume `oj-data`. Migration được áp dụng tự động lúc khởi động backend. Để dừng:
+Giao diện sẽ ở `http://localhost:5173` (có thể đổi bằng `WEB_PORT`); API ở `http://localhost:8000`; Swagger UI ở `http://localhost:8000/docs`. Frontend phục vụ SPA và proxy `/api` nội bộ tới backend. Tạo tài khoản bằng nút **Đăng ký**; nếu chưa cấu hình SMTP, mã OTP hiện trong log backend để dùng ở môi trường phát triển. Đặt `ADMIN_EMAIL` thành email đã xác thực để cấp quyền admin. DB và object storage được lưu trong volume `oj-data`. Migration được áp dụng tự động lúc khởi động backend. Backend chỉ chạy **1 uvicorn worker**, vì mã OTP chờ xác nhận được giữ trong RAM. Để dừng:
 
 ```powershell
 docker compose down
@@ -121,75 +121,34 @@ Script tạo một Compose project và các volume riêng, chọn port backend t
 
 ## Thử API bằng curl
 
-Các lệnh dưới đây dùng cú pháp Bash/Git Bash. Thay mật khẩu theo `.env`.
+Các lệnh dưới đây dùng cú pháp Bash/Git Bash. Tạo tài khoản qua giao diện trước; nếu SMTP chưa cấu hình, lấy OTP bằng `docker compose logs backend`.
 
 ```bash
 curl http://localhost:8000/health
-
-TOKEN=$(curl -s http://localhost:8000/api/auth/login \
+curl -c cookies.txt -s http://localhost:8000/api/auth/login \
   -H 'Content-Type: application/json' \
-  -d '{"username":"owner","password":"replace-with-a-long-random-password"}' | jq -r .access_token)
-
-curl -s http://localhost:8000/api/problems \
-  -H "Authorization: Bearer $TOKEN"
-
-curl -s http://localhost:8000/api/problems \
-  -H "Authorization: Bearer $TOKEN" \
-  -H 'Content-Type: application/json' \
-  -d '{"slug":"sum-two","title":"Sum Two","statement_md":"Read two integers and print their sum.","input_format":"Two integers a and b.","output_format":"Print a+b.","constraints":"-10^9 <= a,b <= 10^9","time_limit_ms":1000,"memory_limit_mb":256,"samples":[{"input":"2 3","output":"5"}],"difficulty":"easy","tags":["math"]}'
+  -d '{"identifier":"email-hoac-username","password":"mat-khau-cua-ban"}'
+curl -b cookies.txt http://localhost:8000/api/auth/me
+curl -b cookies.txt http://localhost:8000/api/problems
 ```
 
-Tạo ZIP có `1.in`, `1.out` (có thể có `2.in`, `2.out`...) rồi upload:
-
-```bash
-curl -s -X POST http://localhost:8000/api/problems/sum-two/testcases \
-  -H "Authorization: Bearer $TOKEN" \
-  -F 'archive=@tests.zip'
-```
-
-Khi service judge đang chạy, mỗi submission sẽ được chấm tự động. Các lệnh claim/tải dưới đây chỉ cần khi kiểm tra API nội bộ hoặc chạy worker tách rời:
-
-```bash
-curl -s -X POST http://localhost:8000/api/submissions \
-  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"problem_slug":"sum-two","language":"python3","code":"a,b=map(int,input().split()); print(a+b)"}'
-
-curl -s http://localhost:8000/api/submissions -H "Authorization: Bearer $TOKEN"
-
-curl -s -X POST http://localhost:8000/api/internal/jobs/claim \
-  -H 'Authorization: Bearer replace-with-another-32-random-characters'
-
-curl -o testcase.in http://localhost:8000/api/internal/testcases/SHA256_HASH \
-  -H 'Authorization: Bearer replace-with-another-32-random-characters'
-```
-
-Khi judge hoàn thành, gửi `POST /api/internal/jobs/{job_id}/result` với cùng Bearer secret. Payload mẫu:
-
-```json
-{"verdict":"AC","score":100,"time_ms":3,"memory_kb":12000,"results":[{"test_idx":1,"verdict":"AC","time_ms":3,"memory_kb":12000,"log":""}]}
-```
-
-Lệnh claim trả cả mã nguồn và danh sách hash testcase. Endpoint testcase trả byte gốc để worker cache cục bộ theo hash. API dữ liệu yêu cầu access token đăng nhập; bài riêng chỉ hiện với owner/quản trị và chủ bài. Bài bị ẩn trả `404` cả khi mở URL trực tiếp hoặc nộp. `/api/auth/login` nhận `username` và `password`; owner vẫn có thể đăng nhập bằng mật khẩu trong `.env`. Các API `/api/internal/*` dùng `JUDGE_SECRET`.
-
-Tạo tài khoản thành viên bằng token owner:
-
-```bash
-curl -s -X POST http://localhost:8000/api/admin/users \
-  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
-  -d '{"username":"member-a","display_name":"Member A","password":"choose-a-long-password"}'
-```
+Người chưa đăng nhập nhận `401`; tài khoản thường gọi API ghi quản trị nhận `403`. Nộp bài luôn gắn với tài khoản lấy từ cookie phiên. Chỉ chủ bài nộp hoặc admin xem được mã nguồn. `/api/internal/*` vẫn dùng `JUDGE_SECRET` riêng cho worker.
 
 Trong trang **Quản trị**, trường **Quyền xem bài** cho phép chọn Công khai, Riêng tư hoặc Nhóm. Bài riêng được loại khỏi danh sách, tìm kiếm, bài nộp và thống kê công khai. Bài nhóm chỉ hiển thị với thành viên; bài chuyển sang riêng tư nếu nhóm bị xóa.
 
-Mục **Nhóm của tôi** hỗ trợ tạo nhóm, đổi tên, xóa nhóm, thêm/xóa thành viên theo username và rời nhóm. Chỉ chủ nhóm mới có thể quản lý thành viên. Tài khoản owner hệ thống có thể xem danh sách nhóm để quản trị nhưng không thay chủ nhóm thêm/xóa thành viên. Chọn nhóm ở form quản trị bài để chia sẻ nội dung.
+Mục **Nhóm của tôi** cho phép thành viên xem nhóm, rời nhóm; chỉ tài khoản admin đã xác thực email mới có thể tạo, sửa, xóa nhóm và quản lý thành viên. Chọn nhóm ở form quản trị bài để chia sẻ nội dung.
 
-Migration `0010_users_and_visibility` giữ owner cũ, gắn bài nộp cũ với owner và chuyển thống kê ngày thành dữ liệu theo tài khoản; `0011_groups` tạo bảng nhóm và thành viên.
+Migration `0010_users_and_visibility` giữ owner cũ, gắn bài nộp cũ với owner và chuyển thống kê ngày thành dữ liệu theo tài khoản; `0011_groups` tạo bảng nhóm và thành viên; `0012_accounts_attempts` thêm xác thực email, thứ tự lần nộp và lịch sử rating mà không xóa submission cũ.
 
 ## Endpoint chính
 
 | Method | Path | Mục đích |
 |---|---|---|
-| `POST` | `/api/auth/login` | Đổi mật khẩu `.env` lấy access token |
+| `POST` | `/api/auth/login` | Đăng nhập, đặt cookie phiên HttpOnly |
+| `GET` | `/api/auth/me` | Tài khoản hiện tại và cờ admin động |
+| `POST` | `/api/auth/register` | Bắt đầu đăng ký OTP email |
+| `POST` | `/api/auth/register/confirm` | Xác nhận OTP và tạo tài khoản |
+| `POST` | `/api/auth/google` | Xác minh Google ID token |
 | `GET/POST` | `/api/problems` | Tìm/list có cursor và tạo đề |
 | `GET/PATCH/DELETE` | `/api/problems/{slug}` | Đọc, sửa, xóa đề |
 | `POST` | `/api/problems/{slug}/testcases` | Nhập test `.zip` |
@@ -203,6 +162,7 @@ Migration `0010_users_and_visibility` giữ owner cũ, gắn bài nộp cũ vớ
 | `POST` | `/api/submissions` | Nhận code, lưu gzip và enqueue job |
 | `GET` | `/api/submissions` | Lọc theo slug, verdict, ngôn ngữ; cursor pagination |
 | `GET` | `/api/submissions/{id}` | Xem verdict từng test; `?include_code=true` để lấy code |
+| `GET` | `/api/submissions/{id}/attempts` | Các lần nộp của cùng user và bài |
 | `GET` | `/api/profile` | Thống kê hồ sơ và huy hiệu |
 | `GET` | `/api/stats/activity?from=&to=` | Hoạt động từng ngày theo Asia/Ho_Chi_Minh |
 | `GET` | `/api/stats/points-history?from=&to=` | Điểm tích lũy theo ngày |
@@ -224,3 +184,4 @@ Judge đã được kiểm tra end-to-end qua Compose cho C++17, Python 3 và Ja
 PDF mẫu dùng để kiểm tra luồng import: `examples/sample_problem.pdf`. Sau khi đăng nhập ở frontend, mở **IMPORT PDF**, chọn file mẫu rồi bấm **Trích xuất văn bản** để copy prompt. Nếu đặt `ANTHROPIC_API_KEY` trong `.env` và khởi động lại backend, nút **Phân tích bằng Claude** sẽ tạo bản nháp trực tiếp. Không có key thì có thể dán JSON chatbot vào cùng trang; mọi JSON đều được kiểm định và xem trước trước khi tạo bài. Với bài chưa có testcase, Claude có thể gợi ý generator Python, lời giải tham chiếu và cặp test để tải thành ZIP. Chúng được đánh dấu chưa kiểm chứng; hệ thống không chạy code đó tự động, và bạn cần tự rà soát trước khi tải vào judge.
 
 Nếu tách judge khỏi Compose, chạy image worker ở máy/VPS có Docker và đặt `BACKEND_URL`, `JUDGE_SECRET`, `JUDGE_CACHE_DIR`, cùng mount Docker socket. Backend SQLite và file testcase cần được backup đồng bộ. Các gói miễn phí có thể thay đổi hạn mức/chính sách; không có cam kết rằng một VPS luôn miễn phí hoặc luôn bật.
+`SECRET_KEY` (hoặc legacy `AUTH_SECRET`) cần ít nhất 32 ký tự. SMTP dùng `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`. Google cần `GOOGLE_CLIENT_ID` và `VITE_GOOGLE_CLIENT_ID`. Trên production HTTPS, bật `COOKIE_SECURE=true`.
