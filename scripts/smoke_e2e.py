@@ -73,6 +73,8 @@ def api_request(
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
             result = response.read()
+            if response.status == 204 or not result:
+                return {}
             if "application/json" in response.headers.get("Content-Type", ""):
                 return json.loads(result)
             return result
@@ -93,13 +95,13 @@ def wait_for_api(base_url: str, timeout: int = 180) -> None:
     raise TimeoutError("Backend không healthy sau 180 giây")
 
 
-def upload_two_cases(base_url: str, slug: str, token: str) -> int:
+def upload_twelve_cases(base_url: str, slug: str, token: str) -> int:
     archive = io.BytesIO()
     with zipfile.ZipFile(archive, "w") as tests:
-        tests.writestr("1.in", "2 3\n")
-        tests.writestr("1.out", "5\n")
-        tests.writestr("2.in", "-8 10\n")
-        tests.writestr("2.out", "2\n")
+        for index in range(1, 13):
+            a, b = index, 100 - index
+            tests.writestr(f"{index}.in", f"{a} {b}\n")
+            tests.writestr(f"{index}.out", "100\n")
 
     boundary = f"----oj-smoke-{uuid.uuid4().hex}"
     body = (
@@ -165,9 +167,31 @@ def main() -> int:
         wait_for_api(base_url)
         auth = api_request(
             base_url, "/api/auth/login", method="POST",
-            payload={"password": env["ADMIN_PASSWORD"]},
+            payload={"username": "owner", "password": env["ADMIN_PASSWORD"]},
         )
         token = auth["access_token"]
+        profile = api_request(base_url, "/api/profile", token=token)
+        if profile["username"] != "owner":
+            raise AssertionError("Legacy owner profile did not expose its username")
+        activity = api_request(base_url, "/api/users/owner/activity?from=2026-01-01&to=2026-01-02", token=token)
+        if not isinstance(activity, list):
+            raise AssertionError("Per-user activity endpoint did not return a list")
+        changed_password = f"smoke-{uuid.uuid4().hex[:16]}"
+        api_request(base_url, "/api/settings/password", method="PATCH", token=token,
+                    payload={"current_password": env["ADMIN_PASSWORD"], "new_password": changed_password})
+        api_request(base_url, "/api/auth/login", method="POST", payload={"username": "owner", "password": changed_password})
+        try:
+            api_request(base_url, "/api/auth/login", method="POST", payload={"username": "owner", "password": env["ADMIN_PASSWORD"]})
+        except RuntimeError as error:
+            if "HTTP 401" not in str(error):
+                raise
+        else:
+            raise AssertionError("The previous password remained valid after change")
+        print("Profile API, activity alias, and password change: PASS")
+        api_request(base_url, "/api/admin/users", method="POST", token=token,
+                    payload={"username":"memberb", "display_name":"Member B", "password":"smoke-member-password"})
+        member_token = api_request(base_url, "/api/auth/login", method="POST",
+                                   payload={"username":"memberb", "password":"smoke-member-password"})["access_token"]
         slug = f"smoke-{uuid.uuid4().hex[:12]}"
         api_request(
             base_url,
@@ -188,29 +212,78 @@ def main() -> int:
             },
             token=token,
         )
-        testcase_count = upload_two_cases(base_url, slug, token)
-        if testcase_count != 2:
-            raise AssertionError(f"Mong đợi 2 testcase, nhận {testcase_count}")
-        print("Đã tạo bài và nạp 2 testcase.", flush=True)
+        testcase_count = upload_twelve_cases(base_url, slug, token)
+        if testcase_count != 12:
+            raise AssertionError(f"Mong đợi 12 testcase, nhận {testcase_count}")
+        print("Đã tạo bài và nạp 12 testcase.", flush=True)
 
         accepted = submit_and_wait(
             base_url, slug, token, "a,b=map(int,input().split()); print(a+b)"
         )
-        rejected = submit_and_wait(base_url, slug, token, "print(9999)")
+        rejected = submit_and_wait(
+            base_url, slug, token,
+            "a,b=map(int,input().split()); print(9999 if a==12 else a+b)"
+        )
         accepted_tests = [item["verdict"] for item in accepted["results"]]
         rejected_tests = [item["verdict"] for item in rejected["results"]]
         print(f"Lời giải đúng: {accepted['verdict']} ({accepted_tests})")
         print(f"Lời giải sai: {rejected['verdict']} ({rejected_tests})")
-        if accepted["verdict"] != "AC" or accepted_tests != ["AC", "AC"]:
-            raise AssertionError("Lời giải đúng không nhận AC trên cả hai testcase")
-        if rejected["verdict"] != "WA" or rejected_tests != ["WA", "WA"]:
-            raise AssertionError("Lời giải sai không nhận WA trên cả hai testcase")
+        if (accepted["verdict"] != "AC" or accepted_tests != ["AC"] * 12
+                or accepted["passed_tests"] != 12 or accepted["total_tests"] != 12
+                or not accepted.get("is_first_ac")):
+            raise AssertionError(f"Lời giải đúng không nhận 12/12 AC: {accepted.get('passed_tests')}/{accepted.get('total_tests')}, first={accepted.get('is_first_ac')}")
+        if rejected["verdict"] != "WA" or rejected_tests != ["AC"] * 11 + ["WA"]:
+            raise AssertionError("Lời giải sai không nhận 11/12 WA")
+        if (rejected["passed_tests"] != 11 or rejected["total_tests"] != 12
+                or rejected["score"] != 0 or rejected["is_first_ac"]):
+            raise AssertionError("Lời giải 11/12 phải nhận WA và 0 điểm")
+        listed = api_request(base_url, f"/api/submissions?limit=100&problem_slug={slug}", token=token)
+        if ([row["id"] for row in listed] != [rejected["id"], accepted["id"]]
+                or listed[0]["username"] != "owner" or listed[0]["passed_tests"] != 11):
+            raise AssertionError("Danh sách bài nộp không có username hoặc không sắp mới nhất trước")
+
+        suffix = uuid.uuid4().hex[:8]
+        sort_fixtures = [
+            (f"sort-a-{suffix}", "Sort AAA", ["Alpha"], "easy"),
+            (f"sort-m-{suffix}", "Sort MMM", ["Bravo"], "medium"),
+            (f"sort-z-{suffix}", "Sort ZZZ", ["Charlie"], "hard"),
+        ]
+        for fixture_slug, fixture_title, fixture_tags, fixture_difficulty in sort_fixtures:
+            api_request(base_url, "/api/problems", method="POST", token=token, payload={
+                "slug": fixture_slug, "title": fixture_title, "statement_md": "Sorting fixture",
+                "difficulty": fixture_difficulty, "tags": fixture_tags,
+            })
+        for field, expected in (
+            ("slug", [item[0] for item in sort_fixtures]),
+            ("title", [item[0] for item in sort_fixtures]),
+            ("group", [item[0] for item in sort_fixtures]),
+            ("difficulty", [sort_fixtures[0][0], sort_fixtures[2][0], sort_fixtures[1][0]]),
+        ):
+            asc = api_request(base_url, f"/api/problems?q=sort&sort={field}&order=asc&page=1&limit=10", token=token)
+            if [item["slug"] for item in asc["items"]] != expected:
+                raise AssertionError(f"Sắp xếp asc theo {field} không đúng")
+            desc = api_request(base_url, f"/api/problems?q=sort&sort={field}&order=desc&page=1&limit=10", token=token)
+            if [item["slug"] for item in desc["items"]] != list(reversed(expected)):
+                raise AssertionError(f"Sắp xếp desc theo {field} không đúng")
+        page_one = api_request(base_url, f"/api/problems?q=sort&sort=slug&order=asc&page=1&limit=2", token=token)
+        page_two = api_request(base_url, f"/api/problems?q=sort&sort=slug&order=asc&page=2&limit=2", token=token)
+        if page_one["total"] != 3 or len(page_one["items"]) != 2 or [item["slug"] for item in page_two["items"]] != [sort_fixtures[2][0]]:
+            raise AssertionError("Phân trang sắp xếp theo slug không ổn định")
+        solvers_desc = api_request(base_url, "/api/problems?sort=solvers&order=desc&page=1&limit=10", token=token)
+        rate_desc = api_request(base_url, "/api/problems?sort=ac_rate&order=desc&page=1&limit=10", token=token)
+        if solvers_desc["items"][0]["slug"] != slug or rate_desc["items"][0]["slug"] != slug:
+            raise AssertionError("Sắp xếp theo số người giải hoặc tỉ lệ AC không đưa bài có AC lên đầu")
+        print("Problem sorting: all columns, both directions, stable pagination: PASS")
+        listed = api_request(base_url, f"/api/submissions?limit=100&problem_slug={slug}", token=token)
+        if ([row["id"] for row in listed] != [rejected["id"], accepted["id"]]
+                or listed[0]["username"] != "owner" or listed[0]["passed_tests"] != 11):
+            raise AssertionError("Danh sách bài nộp không có username hoặc không sắp mới nhất trước")
 
         api_request(
             base_url,
             f"/api/problems/{slug}/testcases/1",
             method="PUT",
-            payload={"input": "2 3\n", "output": "6\n", "weight": 1, "is_sample": False},
+            payload={"input": "1 99\n", "output": "101\n", "weight": 1, "is_sample": False},
             token=token,
         )
         rejudge = api_request(
@@ -232,70 +305,109 @@ def main() -> int:
 
         accepted_again = wait_existing(accepted["id"])
         rejected_again = wait_existing(rejected["id"])
-        if accepted_again["verdict"] != "WA" or [r["verdict"] for r in accepted_again["results"]] != ["WA", "AC"]:
+        if (accepted_again["verdict"] != "WA"
+                or [r["verdict"] for r in accepted_again["results"]] != ["WA"] + ["AC"] * 11
+                or accepted_again["is_first_ac"]):
             raise AssertionError("Bài nộp cũ không được chấm lại theo testcase đã sửa")
         if rejected_again["verdict"] != "WA":
             raise AssertionError("Bài nộp sai không giữ verdict WA sau khi chấm lại")
         print(f"Sau khi sửa testcase và chấm lại: {accepted_again['verdict']} ({[r['verdict'] for r in accepted_again['results']]})")
 
-        api_request(
-            base_url,
-            f"/api/problems/{slug}/generation/solutions/reference",
-            method="PUT",
-            payload={"role": "reference", "language": "python3",
-                     "code": "a,b=map(int,input().split()); print(a+b)"},
-            token=token,
-        )
-        generator_code = (
-            "import json,sys\n"
-            "request=json.load(sys.stdin)\n"
-            "tests=[]\n"
-            "for group,count in request['groups'].items():\n"
-            " for index in range(count):\n"
-            "  a,b=((1,1) if index==0 else (3,4))\n"
-            "  tests.append({'group':group,'input':f'{a} {b}\\n'})\n"
-            "print(json.dumps(tests))\n"
-        )
-        api_request(
-            base_url,
-            f"/api/problems/{slug}/generation/generator",
-            method="PUT",
-            payload={"code": generator_code, "params": {}},
-            token=token,
-        )
-        generation = api_request(
-            base_url,
-            f"/api/problems/{slug}/generation/runs",
-            method="POST",
-            payload={"seed": 17, "groups": {"small": 2, "boundary": 0, "random": 0, "special": 0}},
-            token=token,
-        )
+        api_request(base_url, f"/api/problems/{slug}/generation/solutions/reference", method="PUT",
+                    payload={"role":"reference","language":"python3","code":"a,b=map(int,input().split()); print(a+b)"}, token=token)
+        generator_code = ("import json,sys\nr=json.load(sys.stdin)\nt=[]\n"
+                          "for group,count in r['groups'].items():\n for i in range(count):\n"
+                          "  a,b=(1,1) if i==0 else (3,4)\n  t.append({'group':group,'input':f'{a} {b}\\n'})\n"
+                          "print(json.dumps(t))\n")
+        api_request(base_url, f"/api/problems/{slug}/generation/generator", method="PUT",
+                    payload={"code":generator_code,"params":{}}, token=token)
+        generation = api_request(base_url, f"/api/problems/{slug}/generation/runs", method="POST",
+                                 payload={"seed":17,"groups":{"small":2,"boundary":0,"random":0,"special":0}}, token=token)
         generation_deadline = time.monotonic() + 240
-        generation_draft = None
+        draft = None
         while time.monotonic() < generation_deadline:
-            generation_draft = api_request(
-                base_url,
-                f"/api/problems/{slug}/generation/runs/{generation['id']}",
-                token=token,
-            )
-            if generation_draft["status"] in {"DRAFT", "FAILED"}:
-                break
+            draft = api_request(base_url, f"/api/problems/{slug}/generation/runs/{generation['id']}", token=token)
+            if draft["status"] in {"DRAFT","FAILED"}: break
             time.sleep(2)
-        if not generation_draft or generation_draft["status"] != "DRAFT":
-            raise AssertionError(f"Sinh test thất bại: {generation_draft}")
-        generated_tests = generation_draft["tests"]
-        if [item["output"].strip() for item in generated_tests] != ["2", "7"]:
-            raise AssertionError("Output testcase không được chạy từ lời giải mẫu như mong đợi")
-        applied = api_request(
-            base_url,
-            f"/api/problems/{slug}/generation/runs/{generation['id']}/apply",
-            method="POST",
-            payload={"tests": generated_tests[:1]},
-            token=token,
-        )
+        if not draft or draft["status"] != "DRAFT" or [t["output"].strip() for t in draft["tests"]] != ["2","7"]:
+            raise AssertionError(f"Generation sandbox không tạo đúng output lời giải mẫu: {draft}")
+        applied = api_request(base_url, f"/api/problems/{slug}/generation/runs/{generation['id']}/apply",
+                              method="POST", payload={"tests":draft["tests"][:1]}, token=token)
         if applied["applied_count"] != 1:
-            raise AssertionError("Không áp dụng được testcase đã chọn từ bản nháp")
-        print("Generator chạy sandbox, lời giải mẫu tạo output, duyệt và áp dụng test: PASS")
+            raise AssertionError("Không áp dụng được test từ bản nháp")
+        print("Generator sandbox → output từ lời giải mẫu → duyệt và áp dụng: PASS")
+        private_slug = f"private-{uuid.uuid4().hex[:10]}"
+        api_request(base_url, "/api/problems", method="POST", token=token,
+                    payload={"slug":private_slug,"title":"Private fixture","visibility":"private"})
+        api_request(base_url, f"/api/problems/{private_slug}/testcases/manual", method="POST", token=token,
+                    payload={"input":"1 1\n","output":"2\n"})
+        private_submission = submit_and_wait(base_url, private_slug, token,
+            "a,b=map(int,input().split()); print(a+b)")
+        other_profile = api_request(base_url, "/api/users/owner/profile", token=member_token)
+        if other_profile["total_submissions"] != 2:
+            raise AssertionError("Private submissions leaked through another user's profile")
+        other_submissions = api_request(base_url, "/api/submissions?limit=100", token=member_token)
+        if any(row["id"] == private_submission["id"] for row in other_submissions):
+            raise AssertionError("Private submission appeared in another user's list")
+        visible = api_request(base_url, "/api/problems?limit=100", token=member_token)
+        if any(item["slug"] == private_slug for item in visible):
+            raise AssertionError("A member saw a private problem in the list")
+        for path, method, payload in [
+            (f"/api/problems/{private_slug}", "GET", None),
+            ("/api/submissions", "POST", {"problem_slug":private_slug,"language":"python3","code":"print(1)"}),
+        ]:
+            try:
+                api_request(base_url, path, method=method, payload=payload, token=member_token)
+            except RuntimeError as error:
+                if "HTTP 404" not in str(error):
+                    raise
+            else:
+                raise AssertionError(f"Member accessed private problem via {method} {path}")
+        print("Private problem + submissions/profile hidden from other users: PASS")
+        api_request(base_url, "/api/admin/users", method="POST", token=token,
+                    payload={"username":"memberc", "display_name":"Member C", "password":"smoke-memberc-password"})
+        member_c_token = api_request(base_url, "/api/auth/login", method="POST",
+            payload={"username":"memberc", "password":"smoke-memberc-password"})["access_token"]
+        group = api_request(base_url, "/api/groups", method="POST", token=member_token,
+                            payload={"name":"Smoke Group"})
+        group_slug = f"group-{uuid.uuid4().hex[:10]}"
+        api_request(base_url, "/api/problems", method="POST", token=token,
+                    payload={"slug":group_slug,"title":"Group fixture","visibility":"group","group_id":group["id"]})
+        member_problems = api_request(base_url, "/api/problems?limit=100", token=member_token)
+        outsider_problems = api_request(base_url, "/api/problems?limit=100", token=member_c_token)
+        if not any(item["slug"] == group_slug for item in member_problems):
+            raise AssertionError("Group member did not see the group problem")
+        if any(item["slug"] == group_slug for item in outsider_problems):
+            raise AssertionError("Nonmember saw the group problem in the list")
+        for path, method, payload in [
+            (f"/api/problems/{group_slug}", "GET", None),
+            (f"/api/groups/{group['id']}", "GET", None),
+            ("/api/submissions", "POST", {"problem_slug":group_slug,"language":"python3","code":"print(1)"}),
+            (f"/api/groups/{group['id']}", "PATCH", {"name":"Unauthorized rename"}),
+            (f"/api/groups/{group['id']}/members", "POST", {"username":"memberb"}),
+        ]:
+            try:
+                api_request(base_url, path, method=method, payload=payload, token=member_c_token)
+            except RuntimeError as error:
+                if "HTTP 404" not in str(error):
+                    raise
+            else:
+                raise AssertionError(f"Nonmember accessed group resource via {method} {path}")
+        api_request(base_url, f"/api/groups/{group['id']}/members", method="POST", token=member_token,
+                    payload={"username":"memberc"})
+        api_request(base_url, f"/api/groups/{group['id']}/members/memberc", method="DELETE", token=member_token)
+        api_request(base_url, f"/api/groups/{group['id']}/members", method="POST", token=member_token,
+                    payload={"username":"memberc"})
+        api_request(base_url, f"/api/groups/{group['id']}/leave", method="POST", token=member_c_token)
+        if any(item["username"] == "memberc" for item in api_request(
+                base_url, f"/api/groups/{group['id']}", token=member_token)["members"]):
+            raise AssertionError("Member was not removed after leaving the group")
+        api_request(base_url, f"/api/groups/{group['id']}", method="PATCH", token=member_token,
+                    payload={"name":"Renamed Smoke Group"})
+        api_request(base_url, f"/api/groups/{group['id']}", method="DELETE", token=member_token)
+        if api_request(base_url, f"/api/problems/{group_slug}", token=token)["visibility"] != "private":
+            raise AssertionError("Deleting a group did not lock its problems as private")
+        print("Group list/detail, member authorization, group problem privacy, and management: PASS")
         print("SMOKE TEST PASS", flush=True)
         return 0
     finally:

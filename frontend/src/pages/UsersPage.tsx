@@ -17,7 +17,7 @@ export default function UsersPage() {
     <PageHeading title="Bảng xếp hạng" subtitle="Thành tích luyện tập của chủ hệ thống." />
     <div className="tab-row ranking-tabs"><button className="selected"><UsersRound size={17} /> Bảng xếp hạng</button><button><Medal size={17} /> Đóng góp</button><button><Trophy size={17} /> Tổ chức</button><label className="ranking-search"><Search size={15} /><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Tìm kiếm bằng username" /></label></div>
     {loading ? <Loading /> : <div className="table-scroll ranking-table-wrap"><table className="ranking-table"><thead><tr><th>Hạng</th><th>●</th><th>Tên truy cập</th><th>Điểm</th><th>Số bài</th></tr></thead><tbody>
-      {"chủ hệ thống".includes(search.toLowerCase()) && <tr><td>1</td><td><span className="rating-dot">● 1200</span></td><td><b className="rank-name">chủ hệ thống</b><small>Chủ sở hữu Online Judge</small></td><td>{score.toFixed(2).replace(".", ",")}</td><td>{accepted.size}</td></tr>}
+      {"chủ hệ thống".includes(search.toLowerCase()) && <tr><td>1</td><td><span className="rating-dot">● 1200</span></td><td><b className="rank-name">chủ hệ thống</b><small>Chủ sở hữu PandaCode</small></td><td>{score.toFixed(2).replace(".", ",")}</td><td>{accepted.size}</td></tr>}
       {!search || "chủ hệ thống".includes(search.toLowerCase()) ? <tr className="personal-rank"><td colSpan={5}><ShieldCheck size={17} /> Chế độ một người dùng: bảng này chỉ hiển thị tài khoản chủ.</td></tr> : null}
     </tbody></table></div>}
   </>;

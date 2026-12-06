@@ -7,8 +7,11 @@ import { useAuth } from "./lib/auth";
 
 const AdminPage = lazy(() => import("./pages/AdminPage"));
 const ImportPdfPage = lazy(() => import("./pages/ImportPdfPage"));
+const GroupsPage = lazy(() => import("./pages/GroupsPage"));
 const ProblemDetailPage = lazy(() => import("./pages/ProblemDetailPage"));
 const ProblemsPage = lazy(() => import("./pages/ProblemsPage"));
+const ProfilePage = lazy(() => import("./pages/ProfilePage"));
+const SettingsPage = lazy(() => import("./pages/SettingsPage"));
 const StatsPage = lazy(() => import("./pages/StatsPage"));
 const SubmissionDetailPage = lazy(() => import("./pages/SubmissionDetailPage"));
 const SubmissionsPage = lazy(() => import("./pages/SubmissionsPage"));
@@ -30,11 +33,16 @@ export default function App() {
       <Route path="/submissions" element={<SubmissionsPage />} />
       <Route path="/submissions/:id" element={<SubmissionDetailPage />} />
       <Route path="/users" element={<UsersPage />} />
+      <Route path="/groups" element={<GroupsPage />} />
+      <Route path="/groups/:id" element={<GroupsPage />} />
+      <Route path="/profile" element={<ProfilePage />} />
+      <Route path="/user/:username" element={<ProfilePage />} />
+      <Route path="/settings" element={<SettingsPage />} />
       <Route path="/stats" element={<StatsPage />} />
       <Route path="/admin" element={<AdminPage />} />
       <Route path="/admin/import" element={<ImportPdfPage />} />
       <Route path="/contests" element={<Placeholder title="Các kỳ thi" />} />
-      <Route path="/about" element={<Placeholder title="Về Online Judge" />} />
+      <Route path="/about" element={<Placeholder title="Về PandaCode" />} />
     </Route>
     <Route path="*" element={<Navigate to={token ? "/problems" : "/login"} replace />} />
   </Routes></Suspense>;

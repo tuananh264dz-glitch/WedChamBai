@@ -1,0 +1,116 @@
+:root {
+  color-scheme: light;
+  --bamboo: #188449;
+  --surface: rgb(255 255 255 / 91%);
+}
+
+body {
+  background-color: #eef5ee;
+  background-image: radial-gradient(ellipse at 8% 12%, rgb(125 190 132 / 20%), transparent 32%),
+    radial-gradient(ellipse at 94% 28%, rgb(177 208 155 / 22%), transparent 34%);
+  background-attachment: fixed;
+}
+
+.site-root { background: transparent; }
+.brand-mark { flex: none; border: 0; border-radius: 0; background: none; }
+.avatar img { width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }
+.theme-toggle { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; }
+.theme-toggle:hover { background: rgb(255 255 255 / 14%); }
+.panel, .filter-card, .stat-card {
+  background: var(--surface);
+  backdrop-filter: blur(8px);
+}
+.primary-button, .pagination button.current, .pagination button:hover:not(:disabled) { background: #197a42; }
+.section-tab.selected, .tab-row button.selected { border-top-color: #239651; }
+.check-label input, .range-input { accent-color: #239651; }
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --surface: rgb(28 39 31 / 94%);
+}
+
+html[data-theme="dark"] body {
+  color: #e6eee7;
+  background-color: #101812;
+  background-image: radial-gradient(ellipse at 8% 12%, rgb(49 105 65 / 26%), transparent 34%),
+    radial-gradient(ellipse at 94% 28%, rgb(37 74 48 / 24%), transparent 34%);
+}
+
+html[data-theme="dark"] a { color: #8fdaa7; }
+html[data-theme="dark"] .topbar,
+html[data-theme="dark"] .pagination,
+html[data-theme="dark"] .pagination button,
+html[data-theme="dark"] .card-title,
+html[data-theme="dark"] .problem-table th,
+html[data-theme="dark"] .ranking-table th,
+html[data-theme="dark"] .test-result-header {
+  background: #17251c;
+}
+html[data-theme="dark"] .brand,
+html[data-theme="dark"] .nav-link,
+html[data-theme="dark"] .user-menu,
+html[data-theme="dark"] .icon-button,
+html[data-theme="dark"] .flag { color: #eef7ef; }
+html[data-theme="dark"] .page-heading,
+html[data-theme="dark"] .section-tabs,
+html[data-theme="dark"] .tab-row,
+html[data-theme="dark"] .footer { border-color: #3c4d41; }
+html[data-theme="dark"] .footer,
+html[data-theme="dark"] .page-heading p,
+html[data-theme="dark"] .muted,
+html[data-theme="dark"] .empty-state,
+html[data-theme="dark"] .results-count,
+html[data-theme="dark"] .submission-sub { color: #afbeb1; }
+html[data-theme="dark"] .panel,
+html[data-theme="dark"] .filter-card,
+html[data-theme="dark"] .filter-content,
+html[data-theme="dark"] .stat-card,
+html[data-theme="dark"] .empty-state,
+html[data-theme="dark"] .submission-detail-card,
+html[data-theme="dark"] .result-card,
+html[data-theme="dark"] .problem-facts,
+html[data-theme="dark"] .testcase-list-panel,
+html[data-theme="dark"] .testcase-detail-panel {
+  color: #e6eee7;
+  background-color: var(--surface);
+  border-color: #3c4d41;
+}
+html[data-theme="dark"] .problem-table td,
+html[data-theme="dark"] .ranking-table td,
+html[data-theme="dark"] .submission-row,
+html[data-theme="dark"] .sample-pair > div,
+html[data-theme="dark"] .admin-tabs,
+html[data-theme="dark"] .admin-tabs button.active { border-color: #3c4d41; }
+html[data-theme="dark"] .problem-table td,
+html[data-theme="dark"] .ranking-table td,
+html[data-theme="dark"] .problem-table tbody tr:nth-child(even),
+html[data-theme="dark"] .ranking-table tbody tr:nth-child(even),
+html[data-theme="dark"] .submission-row,
+html[data-theme="dark"] .pdf-draft-card > header { color: #e6eee7; background: #202d24; }
+html[data-theme="dark"] .problem-table tbody tr:hover,
+html[data-theme="dark"] .ranking-table tbody tr:hover { background: #2b3c30; }
+html[data-theme="dark"] input:not([type="checkbox"]):not([type="range"]),
+html[data-theme="dark"] select,
+html[data-theme="dark"] textarea,
+html[data-theme="dark"] .secondary-button,
+html[data-theme="dark"] .source-code {
+  color: #e6eee7;
+  background-color: #18221b;
+  border-color: #4b5d50;
+}
+html[data-theme="dark"] input::placeholder,
+html[data-theme="dark"] textarea::placeholder { color: #9bac9e; }
+html[data-theme="dark"] .login-page {
+  background: radial-gradient(ellipse at 20% 15%, #31563a, #18251c 48%, #101812);
+}
+html[data-theme="dark"] .login-card { color: #e6eee7; background: #1c271f; }
+html[data-theme="dark"] .login-card p,
+html[data-theme="dark"] .login-logo { color: #a5d8af; }
+html[data-theme="dark"] .section-tab,
+html[data-theme="dark"] .tab-row button { color: #bac9bd; }
+html[data-theme="dark"] .section-tab.selected,
+html[data-theme="dark"] .tab-row button.selected { color: #eff7f0; border-color: #3c4d41; border-top-color: #49b36b; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; transition-duration: 0.01ms !important; }
+}

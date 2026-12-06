@@ -1,4 +1,4 @@
-# thu vien va file build
+# Dependencies and build output
 node_modules/
 .venv/
 venv/
@@ -6,15 +6,19 @@ __pycache__/
 *.pyc
 dist/
 build/
+frontend/node_modules/
+frontend/dist/
+frontend/tsconfig.tsbuildinfo
 
-# bi mat
+# Secrets
 .env
 .env.*
 !.env.example
 *.pem
 *.key
 
-# du lieu
+# Runtime data and logs
+data/
 backend/data/
 *.db
 *.db-shm
@@ -23,3 +27,4 @@ backend/data/
 *.sqlite3
 *.log
 *.tsbuildinfo
+backend/generation_migration_check.db

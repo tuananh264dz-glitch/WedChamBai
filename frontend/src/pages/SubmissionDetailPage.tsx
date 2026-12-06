@@ -1,33 +1,112 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { ArrowLeft, Clock3, HardDrive, FileCode2 } from "lucide-react";
-import PageHeading from "../components/PageHeading";
+import CodeMirror from "@uiw/react-codemirror";
+import { cpp } from "@codemirror/lang-cpp";
+import { java } from "@codemirror/lang-java";
+import { python } from "@codemirror/lang-python";
+import { ArrowLeft, Check, Copy, FileCode2 } from "lucide-react";
 import Loading from "../components/Loading";
+import PandaMood from "../components/PandaMood";
 import VerdictBadge from "../components/VerdictBadge";
 import { getSubmission } from "../lib/api";
 import type { SubmissionDetail } from "../lib/types";
+import "./SubmissionDetailPage.css";
+
+const languageNames: Record<string, string> = { cpp17: "C++17", python3: "Python 3", java: "Java" };
+const terminal = new Set(["AC", "WA", "TLE", "MLE", "RE", "CE"]);
+const progressText: Record<string, string> = { QUEUED: "Đang chờ", COMPILING: "Đang biên dịch", TESTING: "Đang chạy test" };
 
 export default function SubmissionDetailPage() {
   const { id = "0" } = useParams();
   const [submission, setSubmission] = useState<SubmissionDetail | null>(null);
   const [error, setError] = useState("");
+  const [tab, setTab] = useState<"result" | "source">("result");
+  const [copied, setCopied] = useState(false);
 
-  useEffect(() => { getSubmission(Number(id), true).then(setSubmission).catch(e => setError(e instanceof Error ? e.message : "Không tìm thấy bài nộp")); }, [id]);
+  useEffect(() => {
+    let active = true;
+    let timer = 0;
+    let first = true;
+    setSubmission(null); setError("");
+    const refresh = async () => {
+      try {
+        const next = await getSubmission(Number(id), first);
+        first = false;
+        if (!active) return;
+        setSubmission(previous => ({ ...next, code: next.code ?? previous?.code }));
+        if (!terminal.has(next.verdict)) timer = window.setTimeout(refresh, 1000);
+      } catch (e) {
+        if (active) setError(e instanceof Error ? e.message : "Không tải được bài nộp");
+      }
+    };
+    void refresh();
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [id]);
 
   if (error) return <div className="error-card">{error}</div>;
   if (!submission) return <Loading label="Đang tải bài nộp..." />;
 
+  const pending = !terminal.has(submission.verdict);
+  const resultCount = submission.results.length;
+  const total = submission.total_tests || resultCount;
+  const progress = pending ? (total ? Math.min(100, resultCount / total * 100) : 4) : 100;
+  const sumTime = submission.results.reduce((sum, r) => sum + (r.time_ms ?? 0), 0);
+  const slowest = Math.max(0, ...submission.results.map(r => r.time_ms ?? 0));
+  const maxMemory = Math.max(0, ...submission.results.map(r => r.memory_kb ?? 0));
+  const compileLog = submission.verdict === "CE" ? submission.results.find(r => r.log)?.log : "";
+  const languageExtension = submission.language === "cpp17" ? cpp() : submission.language === "java" ? java() : python();
+
+  async function copySource() {
+    if (!submission?.code) return;
+    try { await navigator.clipboard.writeText(submission.code); setCopied(true); window.setTimeout(() => setCopied(false), 1500); }
+    catch { setError("Không truy cập được clipboard; hãy chọn và sao chép mã nguồn."); }
+  }
+
   return <>
-    <PageHeading title={`Bài nộp #${submission.id}`} actions={<Link className="secondary-button" to="/submissions"><ArrowLeft size={16} /> Danh sách bài nộp</Link>} />
-    <div className="submission-detail-card">
-      <div className="detail-result-head"><div><Link to={`/problem/${submission.problem_slug}`}>{submission.problem_title ?? submission.problem_slug}</Link><span className="muted">Nộp lúc {new Date(submission.created_at).toLocaleString("vi-VN")}</span></div><VerdictBadge verdict={submission.verdict} /></div>
-      <div className="detail-metrics"><span><Clock3 size={16} /> {submission.time_ms ?? "—"} ms</span><span><HardDrive size={16} /> {submission.memory_kb ?? "—"} KB</span><span><FileCode2 size={16} /> {submission.language}</span><b>{submission.score.toFixed(2)} điểm</b></div>
-      <h2>Kết quả từng test</h2>
-      <div className="test-result-table"><div className="test-result-header"><span>Test</span><span>Verdict</span><span>Thời gian</span><span>Bộ nhớ</span><span>Log</span></div>
-        {submission.results?.map(r => <div className="test-result-line" key={r.test_idx}><span>Test {r.test_idx}</span><VerdictBadge verdict={r.verdict} /><span>{r.time_ms ?? "—"} ms</span><span>{r.memory_kb ?? "—"} KB</span><pre>{r.log || "—"}</pre></div>)}
+    <header className="submission-page-heading">
+      <div><h1>Bài nộp <Link to={`/problem/${submission.problem_slug}`}>{submission.problem_title ?? submission.problem_slug}</Link> của chủ hệ thống</h1></div>
+      <div className="submission-meta"><span>{new Date(submission.created_at).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" })}</span><span>{languageNames[submission.language] ?? submission.language}</span></div>
+    </header>
+
+    <nav className="submission-tabs" aria-label="Nội dung bài nộp">
+      <button className={tab === "result" ? "selected" : ""} onClick={() => setTab("result")}><Check size={15} /> Xem kết quả</button>
+      <button className={tab === "source" ? "selected" : ""} onClick={() => setTab("source")}><FileCode2 size={15} /> Xem mã nguồn thô</button>
+      <Link className="secondary-button" to="/submissions"><ArrowLeft size={15} /> Danh sách bài nộp</Link>
+    </nav>
+
+    {tab === "result" ? <section className="submission-detail-card">
+      <div className="submission-live-status">
+        {pending ? <div><span>{submission.verdict === "QUEUED" ? "Đang chờ" : progressText[submission.progress_phase] ?? "Đang chấm"}{submission.progress_phase === "TESTING" ? ` · ${submission.current_test}/${total}` : ""}</span><div className="submission-progress"><i style={{ width: `${progress}%` }} /></div></div> : <div className="submission-final-status">
+          <PandaMood mood={submission.verdict === "AC" ? "happy" : "sad"} />
+          <div><VerdictBadge verdict={submission.verdict} detailed /><b>{submission.passed_tests} / {total} test đạt · Điểm cuối cùng: {submission.score.toFixed(2)} / {submission.total_points.toFixed(2)} điểm</b></div>
+          {submission.verdict === "AC" && <div className="submission-confetti" aria-hidden="true">{Array.from({ length: 14 }, (_, i) => <i key={i} style={{ left: `${((i * 41) % 190) - 95}px`, animationDelay: `${(i % 7) * 0.08}s` }} />)}</div>}
+        </div>}
       </div>
-      {submission.code && <><h2 className="source-heading">Mã nguồn</h2><pre className="source-code">{submission.code}</pre></>}
-      {!submission.code && <div className="muted">Không có mã nguồn.</div>}
-    </div>
+
+      {compileLog && <div className="compile-error-box"><b>Lỗi biên dịch</b><pre>{compileLog}</pre></div>}
+
+      <h2>Kết quả từng test</h2>
+      <div className="live-test-list">
+        {submission.results.map(result => <article className="live-test-row" key={result.test_idx}>
+          <div className="live-test-summary"><b>Test case #{result.test_idx}:</b><VerdictBadge verdict={result.verdict} detailed /><span>{result.time_ms ?? "—"} ms</span><span>{result.memory_kb ?? "—"} KB</span></div>
+          {(result.sample_input != null || result.sample_expected != null || result.sample_actual != null) && <details className="sample-diagnostic">
+            <summary>Xem input, output mong đợi và output của bạn</summary>
+            {result.sample_truncated && <p className="muted">Nội dung dài; phần xem trước được giới hạn 100 KB.</p>}
+            <div><label>Input<pre>{result.sample_input}</pre></label><label>Output mong đợi<pre>{result.sample_expected}</pre></label><label>Output của bạn<pre>{result.sample_actual}</pre></label></div>
+          </details>}
+          {result.log && result.verdict !== "CE" && <pre className="test-log">{result.log}</pre>}
+        </article>)}
+        {pending && resultCount === 0 && <p className="muted">Judge đang chuẩn bị sandbox...</p>}
+      </div>
+
+      <div className="submission-resource-summary">
+        <span><b>Tài nguyên tổng:</b> {sumTime} ms · {(maxMemory / 1024).toFixed(2)} MB bộ nhớ cao nhất</span>
+        <span><b>Thời gian chạy test lâu nhất:</b> {slowest} ms</span>
+        <b>Điểm cuối cùng: {submission.score.toFixed(2)} / {submission.total_points.toFixed(2)} điểm</b>
+      </div>
+    </section> : <section className="submission-detail-card source-tab-panel">
+      <div className="source-tab-toolbar"><div><h2>Mã nguồn thô</h2><span>{submission.code?.split("\n").length ?? 0} dòng · {languageNames[submission.language] ?? submission.language}</span></div><button className="secondary-button" onClick={() => void copySource()}>{copied ? <Check size={15} /> : <Copy size={15} />}{copied ? "Đã copy" : "Copy"}</button></div>
+      {submission.code ? <CodeMirror value={submission.code} height="min(72vh, 850px)" extensions={[languageExtension]} editable={false} readOnly basicSetup={{ lineNumbers: true, foldGutter: true, highlightActiveLine: false, autocompletion: false }} /> : <p className="muted">Không có mã nguồn.</p>}
+    </section>}
   </>;
 }

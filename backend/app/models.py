@@ -1,6 +1,6 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Date, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
@@ -12,6 +12,7 @@ def utcnow():
 
 class Problem(Base):
     __tablename__ = "problems"
+    __table_args__ = (Index("ix_problems_difficulty", "difficulty"), Index("ix_problems_tags_json", "tags_json"))
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     slug: Mapped[str] = mapped_column(String(120), unique=True, index=True)
     title: Mapped[str] = mapped_column(String(300), index=True)
@@ -21,6 +22,10 @@ class Problem(Base):
     constraints: Mapped[str] = mapped_column(Text, default="")
     time_limit_ms: Mapped[int] = mapped_column(Integer, default=1000)
     memory_limit_mb: Mapped[int] = mapped_column(Integer, default=256)
+    total_points: Mapped[float] = mapped_column(default=100)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), default=1, index=True)
+    visibility: Mapped[str] = mapped_column(String(20), default="public", index=True)
+    group_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     samples_json: Mapped[str] = mapped_column(Text, default="[]")
     difficulty: Mapped[str | None] = mapped_column(String(30), nullable=True)
     tags_json: Mapped[str] = mapped_column(Text, default="[]")
@@ -50,9 +55,18 @@ class Submission(Base):
     __table_args__ = (Index("ix_submissions_problem_created", "problem_id", "created_at"),)
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     problem_id: Mapped[int] = mapped_column(ForeignKey("problems.id", ondelete="RESTRICT"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), default=1, index=True)
     language: Mapped[str] = mapped_column(String(30))
     verdict: Mapped[str] = mapped_column(String(20), default="QUEUED", index=True)
     score: Mapped[float] = mapped_column(default=0)
+    progress_phase: Mapped[str] = mapped_column(String(20), default="QUEUED")
+    current_test: Mapped[int] = mapped_column(Integer, default=0)
+    total_tests: Mapped[int] = mapped_column(Integer, default=0)
+    passed_tests: Mapped[int] = mapped_column(Integer, default=0)
+    is_first_ac: Mapped[bool] = mapped_column(default=False)
+    stats_recorded: Mapped[bool] = mapped_column(default=False)
+    stats_verdict: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    points_delta: Mapped[float] = mapped_column(default=0)
     time_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     memory_kb: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
@@ -78,6 +92,10 @@ class SubmissionResult(Base):
     time_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     memory_kb: Mapped[int | None] = mapped_column(Integer, nullable=True)
     log: Mapped[str] = mapped_column(Text, default="")
+    sample_input: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sample_expected: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sample_actual: Mapped[str | None] = mapped_column(Text, nullable=True)
+    sample_truncated: Mapped[bool] = mapped_column(default=False)
     submission: Mapped[Submission] = relationship(back_populates="results")
 
 
@@ -109,6 +127,7 @@ class Generator(Base):
     language: Mapped[str] = mapped_column(String(30), default="python3")
     code_gz: Mapped[bytes] = mapped_column()
     params_json: Mapped[str] = mapped_column(Text, default="{}")
+    validator_code_gz: Mapped[bytes | None] = mapped_column(nullable=True)
 
 
 class GenerationRun(Base):
@@ -127,3 +146,44 @@ class Setting(Base):
     __tablename__ = "settings"
     key: Mapped[str] = mapped_column(String(100), primary_key=True)
     value: Mapped[str] = mapped_column(Text)
+
+
+class DailyStat(Base):
+    __tablename__ = "daily_stats"
+    __table_args__ = (UniqueConstraint("user_id", "date", name="uq_daily_stats_user_date"),)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    date: Mapped[date] = mapped_column(Date, primary_key=True)
+    submissions: Mapped[int] = mapped_column(Integer, default=0)
+    accepted: Mapped[int] = mapped_column(Integer, default=0)
+    points_gained: Mapped[float] = mapped_column(default=0)
+    public_submissions: Mapped[int] = mapped_column(Integer, default=0)
+    public_accepted: Mapped[int] = mapped_column(Integer, default=0)
+    public_points_gained: Mapped[float] = mapped_column(default=0)
+
+
+class User(Base):
+    __tablename__ = "users"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    username: Mapped[str] = mapped_column(String(40), unique=True, index=True)
+    display_name: Mapped[str] = mapped_column(String(80), default="")
+    email: Mapped[str] = mapped_column(String(254), default="")
+    bio: Mapped[str] = mapped_column(Text, default="")
+    avatar_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    password_hash: Mapped[str | None] = mapped_column(Text, nullable=True)
+    role: Mapped[str] = mapped_column(String(20), default="member")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class Group(Base):
+    __tablename__ = "groups"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    owner_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class GroupMember(Base):
+    __tablename__ = "group_members"
+    group_id: Mapped[int] = mapped_column(ForeignKey("groups.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    role: Mapped[str] = mapped_column(String(20), default="member")

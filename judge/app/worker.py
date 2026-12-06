@@ -49,6 +49,10 @@ class Backend:
         response = self.client.post(f"/api/internal/jobs/{job_id}/result", json=payload)
         response.raise_for_status()
 
+    def progress(self, job_id: int, payload: dict):
+        response = self.client.post(f"/api/internal/jobs/{job_id}/progress", json=payload)
+        response.raise_for_status()
+
     def report_generation(self, job_id: int, payload: dict):
         response = self.client.post(f"/api/internal/jobs/{job_id}/generation-result", json=payload)
         response.raise_for_status()
@@ -199,6 +203,7 @@ class Sandbox:
                      output_path: str, error_path: str):
         quoted_command = shlex.join(command)
         body = "\n".join([
+            "ulimit -f 40960",
             f"{quoted_command} < {shlex.quote(input_path)} > {shlex.quote(output_path)} 2> {shlex.quote(error_path)} &",
             "child=$!",
             "peak=0",
@@ -226,7 +231,7 @@ class Sandbox:
         return result.exit_code, log_bytes
 
 
-def run_job(job: dict, backend: Backend, docker_client, languages: dict) -> dict:
+def run_job(job: dict, backend: Backend, job_id: int, docker_client, languages: dict) -> dict:
     problem = job["problem"]
     language_key = job["language"]
     if language_key not in languages:
@@ -262,6 +267,7 @@ def run_job(job: dict, backend: Backend, docker_client, languages: dict) -> dict
             return {"verdict": "CE", "score": 0, "time_ms": compile_ms,
                     "memory_kb": 0, "results": test_results}
 
+        backend.progress(job_id, {"phase": "TESTING", "current_test": 0})
         for testcase in testcases:
             idx = int(testcase["idx"])
             sandbox.upload({"case.in": testcase_inputs[idx]})
@@ -284,7 +290,9 @@ def run_job(job: dict, backend: Backend, docker_client, languages: dict) -> dict
             actual = read_container_file(sandbox.container, "/tmp/work/case.actual", limit=MAX_TESTCASE_BYTES)
             code = result.exit_code
 
-            if code == 124:
+            if code == 153:
+                verdict = "OLE"
+            elif code == 124:
                 verdict = "TLE"
             elif code in (137, 143) and test_memory_kb >= memory_limit_mb * 1024 * 0.90:
                 verdict = "MLE"
@@ -298,18 +306,30 @@ def run_job(job: dict, backend: Backend, docker_client, languages: dict) -> dict
                 verdict = "AC"
 
             verdicts.append(verdict)
-            test_results.append({"test_idx": idx, "verdict": verdict, "time_ms": elapsed_ms,
-                                 "memory_kb": test_memory_kb,
-                                 "log": stderr.decode("utf-8", errors="replace")[:4096]})
+            test_result = {"test_idx": idx, "verdict": verdict, "time_ms": elapsed_ms,
+                           "memory_kb": test_memory_kb,
+                           "log": stderr.decode("utf-8", errors="replace")[:4096]}
+            if testcase.get("is_sample"):
+                sample_input = testcase_inputs[idx]
+                sample_expected = expected_outputs[idx]
+                sample_actual = actual
+                sample_truncated = any(len(value) > 100_000
+                                        for value in (sample_input, sample_expected, sample_actual))
+                test_result.update({
+                    "sample_input": sample_input[:100_000].decode("utf-8", errors="replace"),
+                    "sample_expected": sample_expected[:100_000].decode("utf-8", errors="replace"),
+                    "sample_actual": sample_actual[:100_000].decode("utf-8", errors="replace"),
+                    "sample_truncated": sample_truncated,
+                })
+            test_results.append(test_result)
+            backend.progress(job_id, {"phase": "TESTING", "current_test": idx,
+                                      "test_result": test_result})
 
-    total_weight = sum(float(testcase.get("weight", 1)) for testcase in testcases)
-    earned_weight = sum(float(testcases[index].get("weight", 1)) for index, verdict in enumerate(verdicts)
-                        if verdict == "AC")
-    score = round(100 * earned_weight / total_weight, 2) if total_weight else 0
+    score = float(problem.get("total_points", 100)) if verdicts and all(v == "AC" for v in verdicts) else 0
     ac_count = sum(verdict == "AC" for verdict in verdicts)
     aggregate = "AC" if verdicts and ac_count == len(verdicts) else next(
-        (v for v in ("CE", "TLE", "MLE", "RE", "WA") if v in verdicts), "WA")
-    return {"verdict": aggregate, "score": score, "time_ms": max_time_ms,
+        (v for v in ("CE", "RE", "TLE", "MLE", "OLE", "WA") if v in verdicts), "WA")
+    return {"verdict": aggregate, "score": score, "passed_tests": ac_count, "total_tests": len(testcases), "time_ms": max_time_ms,
             "memory_kb": max_memory_kb, "results": test_results}
 
 
@@ -394,25 +414,51 @@ def run_solution_on_inputs(solution: dict, tests: list[dict], problem: dict, doc
                 reason = "quá giới hạn thời gian" if result.exit_code == 124 else f"kết thúc mã {result.exit_code}"
                 raise RuntimeError(f"Lời giải mẫu lỗi ở testcase #{index + 1} ({reason}): {error[:800]}")
             output = bounded_container_file(sandbox.container, "/tmp/work/case.actual", 20 * 1024 * 1024)
+            if len(output) + len(test["input"].encode("utf-8")) > 20 * 1024 * 1024:
+                raise ValueError(f"Input và output của testcase #{index + 1} vượt quá 20 MB.")
             if only_group is None:
                 test["output"] = output.decode("utf-8", errors="replace")
             else:
                 test["brute_output"] = output.decode("utf-8", errors="replace")
 
 
+def validate_inputs(validator_code: str, tests: list[dict], docker_client, languages: dict) -> list[str]:
+    warnings = []
+    with Sandbox(docker_client, languages["python3"], 128) as sandbox:
+        sandbox.upload({"validator.py": validator_code.encode("utf-8")})
+        for index, test in enumerate(tests, start=1):
+            sandbox.upload({"case.in": test["input"].encode("utf-8")})
+            result = sandbox.execute(["/bin/sh", "-lc", "ulimit -f 2048; exec python3 validator.py"], 2, stdin_path="/tmp/work/case.in",
+                                     stdout_path="/tmp/work/validator.out", stderr_path="/tmp/work/validator.err")
+            if result.exit_code != 0:
+                detail = read_container_file(sandbox.container, "/tmp/work/validator.err").decode("utf-8", errors="replace")
+                warnings.append(f"Input test #{index} không qua validator (exit {result.exit_code}): {detail[:400]}")
+    return warnings
+
+
 def run_generation_job(job: dict, docker_client, languages: dict) -> dict:
     try:
         tests = generate_inputs(job, docker_client, languages)
+        warnings = []
+        validator = job["generator"].get("validator_code")
+        if validator:
+            warnings.extend(validate_inputs(validator, tests, docker_client, languages))
         run_solution_on_inputs(job["reference"], tests, job["problem"], docker_client, languages)
         warning = "Output do lời giải mẫu chạy trong sandbox; testcase tự sinh cần được xem lại trước khi áp dụng."
+        if warnings:
+            warning += " Validator: " + " | ".join(warnings[:10])
         if job.get("brute") and job["request"]["groups"].get("small", 0):
-            run_solution_on_inputs(job["brute"], tests, job["problem"], docker_client, languages, only_group="small")
-            mismatches = [index + 1 for index, test in enumerate(tests)
-                          if test["group"] == "small" and normalize_output(test["output"].encode()) != normalize_output(test["brute_output"].encode())]
-            if mismatches:
-                warning += f" Lưu ý: brute-force lệch lời giải mẫu ở test nhỏ #{mismatches}; cần kiểm tra lời giải hoặc generator."
-            for test in tests:
-                test.pop("brute_output", None)
+            try:
+                run_solution_on_inputs(job["brute"], tests, job["problem"], docker_client, languages, only_group="small")
+                mismatches = [index + 1 for index, test in enumerate(tests)
+                              if test["group"] == "small" and normalize_output(test["output"].encode()) != normalize_output(test["brute_output"].encode())]
+                if mismatches:
+                    warning += f" Brute-force lệch lời giải mẫu ở test nhỏ #{mismatches}; cần kiểm tra lời giải hoặc generator."
+            except Exception as exc:
+                warning += f" Không chạy được brute-force: {str(exc)[:500]}"
+            finally:
+                for test in tests:
+                    test.pop("brute_output", None)
         return {"tests": tests, "warning": warning}
     except Exception as exc:
         return {"tests": [], "error": str(exc)[:2000] or "Không thể sinh testcase trong sandbox."}
@@ -443,7 +489,7 @@ def main():
                     result = ({"tests": [], "error": "Không lấy được dữ liệu generation run."}
                               if job.get("invalid") else run_generation_job(job, docker_client, languages))
                 else:
-                    result = run_job(job, backend, docker_client, languages)
+                    result = run_job(job, backend, job_id, docker_client, languages)
             if job.get("job_type") == "generate":
                 backend.report_generation(job_id, result)
                 log.info("Finished generation job %s: %s", job_id, "failed" if result.get("error") else "draft ready")

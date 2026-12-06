@@ -2,16 +2,17 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Check, Download, Layers3, Plus, Save, Trash2 } from "lucide-react";
 import PageHeading from "../components/PageHeading";
 import Loading from "../components/Loading";
-import { createProblem, deleteProblem, downloadBackup, getProblems, importBulkZip, previewBulkZip, updateProblem } from "../lib/api";
-import type { BulkImportPreview, Problem } from "../lib/types";
+import { createProblem, deleteProblem, downloadBackup, getGroups, getProblems, importBulkZip, previewBulkZip, updateProblem } from "../lib/api";
+import type { BulkImportPreview, GroupSummary, Problem } from "../lib/types";
 import "./AdminPage.css";
 import TestcaseEditor from "./TestcaseEditor";
 
-type FormState = { slug: string; title: string; statement_md: string; input_format: string; output_format: string; constraints: string; time_limit_ms: string; memory_limit_mb: string; tags: string; samples: string };
-const blank: FormState = { slug: "", title: "", statement_md: "", input_format: "", output_format: "", constraints: "", time_limit_ms: "1000", memory_limit_mb: "256", tags: "", samples: "[]" };
+type FormState = { slug: string; title: string; statement_md: string; input_format: string; output_format: string; constraints: string; time_limit_ms: string; memory_limit_mb: string; total_points: string; tags: string; samples: string; visibility: "public" | "private" | "group"; group_id: string };
+const blank: FormState = { slug: "", title: "", statement_md: "", input_format: "", output_format: "", constraints: "", time_limit_ms: "1000", memory_limit_mb: "256", total_points: "100", tags: "", samples: "[]", visibility: "public", group_id: "" };
 
 export default function AdminPage() {
   const [problems, setProblems] = useState<Problem[]>([]);
+  const [groups, setGroups] = useState<GroupSummary[]>([]);
   const [selected, setSelected] = useState("");
   const [form, setForm] = useState<FormState>(blank);
   const [activeTab, setActiveTab] = useState<"problem" | "testcases">("problem");
@@ -27,20 +28,20 @@ export default function AdminPage() {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
-  async function refresh() { const result = await getProblems(); setProblems(result); }
+  async function refresh() { const [result, availableGroups] = await Promise.all([getProblems(), getGroups()]); setProblems(result); setGroups(availableGroups); }
   useEffect(() => { refresh().catch(e => setError(e.message)).finally(() => setLoading(false)); }, []);
 
   function choose(slug: string) {
     setActiveTab("problem");
     setSelected(slug); setMessage(""); setError("");
     const p = problems.find(item => item.slug === slug);
-    setForm(p ? { slug: p.slug, title: p.title, statement_md: p.statement_md, input_format: p.input_format, output_format: p.output_format, constraints: p.constraints, time_limit_ms: String(p.time_limit_ms), memory_limit_mb: String(p.memory_limit_mb), tags: p.tags.join(", "), samples: JSON.stringify(p.samples, null, 2) } : blank);
+    setForm(p ? { slug: p.slug, title: p.title, statement_md: p.statement_md, input_format: p.input_format, output_format: p.output_format, constraints: p.constraints, time_limit_ms: String(p.time_limit_ms), memory_limit_mb: String(p.memory_limit_mb), total_points: String(p.total_points), tags: p.tags.join(", "), samples: JSON.stringify(p.samples, null, 2), visibility: p.visibility ?? "public", group_id: p.group_id ? String(p.group_id) : "" } : blank);
   }
 
   async function save(event: FormEvent) {
     event.preventDefault(); setBusy(true); setMessage(""); setError("");
     try {
-      const data = { slug: form.slug.trim(), title: form.title.trim(), statement_md: form.statement_md, input_format: form.input_format, output_format: form.output_format, constraints: form.constraints, time_limit_ms: Number(form.time_limit_ms), memory_limit_mb: Number(form.memory_limit_mb), tags: form.tags.split(",").map(t => t.trim()).filter(Boolean), samples: JSON.parse(form.samples || "[]") };
+      const data = { slug: form.slug.trim(), title: form.title.trim(), statement_md: form.statement_md, input_format: form.input_format, output_format: form.output_format, constraints: form.constraints, time_limit_ms: Number(form.time_limit_ms), memory_limit_mb: Number(form.memory_limit_mb), total_points: Number(form.total_points), tags: form.tags.split(",").map(t => t.trim()).filter(Boolean), samples: JSON.parse(form.samples || "[]"), visibility: form.visibility, group_id: form.visibility === "group" ? Number(form.group_id) : null };
       if (selected) await updateProblem(selected, data);
       else await createProblem(data);
       setMessage(selected ? "Đã cập nhật bài tập." : "Đã tạo bài tập mới.");
@@ -97,13 +98,15 @@ export default function AdminPage() {
       <section className="panel admin-editor-panel">
         {selected && <div className="admin-tabs"><button type="button" className={activeTab === "problem" ? "active" : ""} onClick={() => setActiveTab("problem")}>Đề bài</button><button type="button" className={activeTab === "testcases" ? "active" : ""} onClick={() => setActiveTab("testcases")}>Testcase</button></div>}
         {activeTab === "problem" && <>
-        <div className="editor-heading"><div><Plus size={18} /><h2>{selected ? "Sửa bài tập" : "Thêm bài tập"}</h2></div><select className="admin-select" value={selected} onChange={e => choose(e.target.value)}><option value="">Bài mới</option>{problems.map(p => <option key={p.id} value={p.slug}>{p.slug} — {p.title}</option>)}</select></div>
+        <div className="editor-heading"><div><Plus size={18} /><h2>{selected ? "Sửa bài tập" : "Thêm bài tập"}</h2></div><select className="admin-select" value={selected} onChange={e => choose(e.target.value)}><option value="">Bài mới</option>{problems.map(p => <option key={p.id} value={p.slug}>{p.visibility === "private" ? "🔒 " : ""}{p.slug} — {p.title}</option>)}</select></div>
         <form className="admin-form" onSubmit={save}>
           <div className="form-two"><label>ID / slug<input required pattern="[a-z0-9]+(?:-[a-z0-9]+)*" value={form.slug} onChange={e => setForm({ ...form, slug: e.target.value })} /></label><label>Tiêu đề<input required value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} /></label></div>
+          <label>Quyền xem bài<select value={form.visibility} onChange={e => setForm({ ...form, visibility: e.target.value as FormState["visibility"] })}><option value="public">Công khai</option><option value="private">Riêng tư — chỉ mình tôi</option><option value="group">Nhóm</option></select></label>
+          {form.visibility === "group" && <label>Nhóm được xem bài<select required value={form.group_id} onChange={e => setForm({ ...form, group_id: e.target.value })}><option value="">Chọn nhóm</option>{groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}</select>{groups.length === 0 && <small className="muted">Tạo nhóm trước trong mục Nhóm của tôi.</small>}</label>}
           <label>Đề bài (Markdown + LaTeX)<textarea rows={8} value={form.statement_md} onChange={e => setForm({ ...form, statement_md: e.target.value })} /></label>
           <div className="form-two"><label>Đầu vào<textarea rows={3} value={form.input_format} onChange={e => setForm({ ...form, input_format: e.target.value })} /></label><label>Đầu ra<textarea rows={3} value={form.output_format} onChange={e => setForm({ ...form, output_format: e.target.value })} /></label></div>
           <label>Giới hạn<textarea rows={3} value={form.constraints} onChange={e => setForm({ ...form, constraints: e.target.value })} /></label>
-          <div className="form-three"><label>Time limit (ms)<input type="number" min="1" value={form.time_limit_ms} onChange={e => setForm({ ...form, time_limit_ms: e.target.value })} /></label><label>Memory (MB)<input type="number" min="1" value={form.memory_limit_mb} onChange={e => setForm({ ...form, memory_limit_mb: e.target.value })} /></label><label>Tags<input value={form.tags} onChange={e => setForm({ ...form, tags: e.target.value })} placeholder="array, math" /></label></div>
+          <div className="form-three"><label>Time limit (ms)<input type="number" min="1" value={form.time_limit_ms} onChange={e => setForm({ ...form, time_limit_ms: e.target.value })} /></label><label>Memory (MB)<input type="number" min="1" value={form.memory_limit_mb} onChange={e => setForm({ ...form, memory_limit_mb: e.target.value })} /></label><label>Tổng điểm<input type="number" min="0.01" step="any" value={form.total_points} onChange={e => setForm({ ...form, total_points: e.target.value })} /></label><label>Tags<input value={form.tags} onChange={e => setForm({ ...form, tags: e.target.value })} placeholder="array, math" /></label></div>
           <label>Ví dụ (JSON)<textarea rows={5} value={form.samples} onChange={e => setForm({ ...form, samples: e.target.value })} /></label>
           {message && <div className="form-success"><Check size={16} />{message}</div>}{error && <div className="form-error">{error}</div>}
           <div className="admin-actions"><button className="primary-button" disabled={busy}><Save size={16} /> {busy ? "Đang lưu..." : "Lưu bài tập"}</button>{selected && <button type="button" className="danger-button" onClick={remove}><Trash2 size={16} /> Xóa bài</button>}</div>

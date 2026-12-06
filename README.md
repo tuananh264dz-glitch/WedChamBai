@@ -1,6 +1,6 @@
-# Online Judge — backend, judge worker và frontend
+# PandaCode — backend, judge worker và frontend
 
-Hệ thống Online Judge một người dùng gồm backend API, judge worker riêng và frontend React. Giao diện gồm đăng nhập, danh sách/lọc bài, đề bài + trình soạn code, bài nộp, thống kê, bảng xếp hạng một người dùng và quản trị bài/testcase.
+PandaCode gồm backend API, judge worker riêng và frontend React. Giao diện gồm đăng nhập, danh sách/lọc bài, đề bài + trình soạn code, bài nộp, thống kê, bảng xếp hạng và quản trị bài/testcase. Navbar có chế độ sáng/tối; lựa chọn được lưu trong trình duyệt. Tài khoản `owner` hiện có vẫn được giữ lại; owner có thể tạo tài khoản thành viên qua `POST /api/admin/users`.
 
 Trang `/admin/import` nhận PDF (tối đa 15 MB/50 trang), trích văn bản bằng PyMuPDF và đưa bản nháp vào bộ kiểm tra schema. Bạn có thể dùng Claude tùy chọn bằng cách đặt `ANTHROPIC_API_KEY`, hoặc copy prompt rồi dán JSON từ chatbot mà không cần API key. Claude nhận PDF gốc nên có thể đọc cả PDF scan; trích xuất cục bộ sẽ báo khi không có lớp văn bản. Kết quả luôn là bản xem trước nhiều bài để sửa trước khi lưu. PDF không cung cấp testcase; sau khi lưu cần tải ZIP testcase đã kiểm tra ở trang Quản trị. Gọi Claude có thể phát sinh phí API theo tài khoản Anthropic.
 
@@ -20,6 +20,8 @@ curl -s -X POST http://localhost:8000/api/import/problems/zip \
 
 Trang Quản trị có nút **Tải bản sao lưu ZIP**. Backup dùng SQLite online backup API để lấy snapshot nhất quán khi dịch vụ đang chạy; ZIP chứa `database/online_judge.db`, toàn bộ `objects/`, `MANIFEST.json` và `RESTORE.md`. `.env`, mật khẩu, API key, Docker image và cache judge được loại khỏi archive. Giữ secrets `.env` riêng. Khi khôi phục, dừng Compose, giữ lại bản dữ liệu hiện tại, thay DB và thư mục object trong volume theo `RESTORE.md`, rồi khởi động backend để áp dụng migration.
 
+Trang đề có **Xuất bài ZIP** theo định dạng import (`problem.json`, `statement.md`, `tests/1.in`, `tests/1.out`...) và **Xuất đề ra PDF** qua hộp thoại in của trình duyệt; CSS in chỉ giữ nội dung đề và ví dụ.
+
 ### Quản lý testcase
 
 Trong **Quản trị → chọn bài → Testcase**, bạn có thể xem danh sách, sửa input/output, thêm hoặc xóa test, đổi thứ tự, đặt điểm riêng và đánh dấu test ví dụ. Test được sửa hoặc thêm bằng tay mang nguồn `manual` và `locked=true`; import ZIP mang nguồn `import`. Thay đổi nội dung luôn tạo object theo SHA-256; object cũ chỉ được xóa sau khi không còn testcase nào tham chiếu.
@@ -30,11 +32,29 @@ Migration `0003_testcase_editor` thêm metadata nguồn, khóa, ví dụ và đi
 
 ### Tự sinh testcase
 
-Trong cùng tab **Testcase**, phần **Tự sinh testcase** cần một lời giải mẫu đã được bạn xác nhận và generator Python đã lưu. Nếu có `ANTHROPIC_API_KEY`, Claude có thể viết bản nháp code; nếu không, nút AI đưa prompt để sao chép sang chatbot. Mã AI không được lưu hoặc chạy cho đến khi bạn xem và xác nhận/lưu.
+Trong cùng tab **Testcase**, nhập lời giải mẫu đã kiểm tra và xác nhận, sau đó lưu generator Python. Nếu `.env` có `ANTHROPIC_API_KEY`, Claude có thể soạn code nháp; nếu không, giao diện cung cấp prompt để sao chép sang chatbot rồi dán code về. Mã chỉ được dùng sau khi bạn xem và xác nhận/lưu.
 
-Generator đọc một JSON object từ stdin (`seed`, `groups`, `params`, `problem`) và in JSON array gồm `{ "group": "small|boundary|random|special", "input": "..." }`. Generator chỉ tạo input. Judge chạy generator, rồi chạy lời giải mẫu cho từng input trong container riêng không có mạng; output của lời giải mẫu thành output testcase. Mỗi test tối đa 20 MB. Có thể lưu thêm brute-force để đối chiếu nhóm test nhỏ; sai khác sẽ hiện cảnh báo.
+Generator đọc JSON từ stdin gồm `seed`, `groups`, `params`, `problem` và in JSON array gồm `group` và `input`. Generator chỉ tạo input. Judge chạy generator và lời giải mẫu trong sandbox không mạng, có timeout và giới hạn output; output do lời giải mẫu tạo. Có thể lưu brute-force tùy chọn để so sánh nhóm test nhỏ.
 
-Kết quả là bản nháp: sửa input/output, bỏ test không muốn giữ, rồi chọn **Áp dụng**. Test áp dụng có nguồn `generated`, chưa khóa và được gắn nhãn cần kiểm tra. Test thêm hoặc sửa tay vẫn được giữ nguyên. Mặc định mỗi bài tối đa 30 testcase; cấu hình qua `MAX_TESTCASES_PER_PROBLEM`. Migration `0004_testcase_generation` lưu lời giải, generator, lượt sinh và cho phép loại job `generate` dùng hàng đợi judge hiện có.
+Kết quả là bản nháp để xem, sửa và bỏ test trước khi áp dụng. Test áp dụng mang nhãn **Tự sinh · cần kiểm tra**. Mỗi bài tối đa 30 test theo mặc định; cấu hình bằng `MAX_TESTCASES_PER_PROBLEM`. Migration `0004_testcase_generation` thêm lưu lời giải/generator và job `generate` dùng hàng đợi judge hiện có.
+
+Validator tùy chọn là script Python đọc một input từ stdin và exit 0 nếu hợp lệ; test không hợp lệ vẫn ở bản nháp kèm cảnh báo. Brute-force không chạy được hoặc lệch kết quả cũng chỉ tạo cảnh báo để bạn xem. Migration `0005_optional_input_validator` lưu validator cùng generator.
+
+### Trang kết quả chấm trực tiếp
+
+Sau khi nộp, PandaCode mở trang `/submissions/{id}` ngay. Trang tự cập nhật mỗi giây khi đang chấm; judge ghi từng testcase xong qua API nội bộ có secret, kèm tiến độ biên dịch/chạy test. Tổng điểm mỗi bài mặc định 100, có thể đổi trong **Quản trị → chọn bài**; điểm được chia theo trọng số testcase. Kết quả của testcase ví dụ có thể mở để xem input và output đối chiếu; mã nguồn thô có số dòng, tô màu cú pháp và nút copy.
+
+Migration `0006_live_submission_results` bổ sung tiến độ, output của test ví dụ và tổng điểm cấu hình được; submission cũ giữ nguyên điểm hiện có.
+
+### Hồ sơ và lịch hoạt động
+
+Trang **Hồ sơ** (`/profile`) hiển thị số bài AC khác nhau, tổng điểm tốt nhất theo từng bài, số lần nộp, tỉ lệ AC, ngày hoạt động, chuỗi ngày và huy hiệu mốc. Lịch heatmap 1 năm hỗ trợ mở danh sách submission theo ngày; đồ thị điểm đọc lịch sử cộng dồn. Dữ liệu ngày được gom theo múi giờ `Asia/Ho_Chi_Minh` trong bảng `daily_stats`, được backfill khi nâng cấp và cập nhật khi submission hoàn tất (kể cả chấm lại). Email, bio và avatar chưa có trong hồ sơ hiện tại; sẽ được cấu hình ở phần chỉnh sửa hồ sơ.
+
+Migration `0007_daily_profile_stats` thêm aggregate theo ngày và backfill từ submissions cũ.
+
+### Cài đặt hồ sơ và hình nền
+
+Mở **Cài đặt** để cập nhật tên hiển thị, email, giới thiệu và ảnh đại diện. Ảnh upload tối đa 2 MB, được chuẩn hóa sang WebP; avatar tối đa 256 px. Có ba nền có sẵn (gradient tre, rừng tre SVG, nền đêm) hoặc tải ảnh cá nhân tối đa 2 MB, tự nén WebP và thu nhỏ còn tối đa 1920 px chiều rộng. Tùy chọn nền và hồ sơ lưu trong bảng `settings`; ảnh được đặt dưới `STORAGE_DIR/avatars` và `STORAGE_DIR/backgrounds`, nên nằm trong backup cùng object testcase.
 
 Tải backup qua API (token lấy từ bước đăng nhập bên dưới):
 
@@ -55,7 +75,7 @@ curl -L http://localhost:8000/api/admin/backup \
 
 Judge hỗ trợ C++17, Python 3 và Java theo `judge/languages.yml`. Mỗi submission chạy trong container riêng: không mạng, root filesystem chỉ đọc, user không phải root, giới hạn CPU/RAM/process, timeout mỗi test và thư mục `/tmp` tạm. Kết quả so sánh bỏ khoảng trắng cuối dòng. Đây vẫn là sandbox dựa trên Docker, không phải biên giới bảo mật tuyệt đối.
 
-Judge cần quyền truy cập Docker daemon/socket; quyền này gần tương đương quyền quản trị máy chạy daemon. Chỉ bật worker trên máy/VPS bạn kiểm soát. Hệ thống dành cho một người dùng và submissions không được coi là an toàn để chạy worker cho công chúng.
+Judge cần quyền truy cập Docker daemon/socket; quyền này gần tương đương quyền quản trị máy chạy daemon. Chỉ bật worker trên máy/VPS bạn kiểm soát. Hệ thống hỗ trợ tài khoản owner và thành viên, nhưng chỉ nên chạy judge cho các tài khoản bạn kiểm soát. Submissions không được coi là an toàn để mở cho công chúng tùy ý.
 
 ## Chạy bằng Docker Compose
 
@@ -108,7 +128,7 @@ curl http://localhost:8000/health
 
 TOKEN=$(curl -s http://localhost:8000/api/auth/login \
   -H 'Content-Type: application/json' \
-  -d '{"password":"replace-with-a-long-random-password"}' | jq -r .access_token)
+  -d '{"username":"owner","password":"replace-with-a-long-random-password"}' | jq -r .access_token)
 
 curl -s http://localhost:8000/api/problems \
   -H "Authorization: Bearer $TOKEN"
@@ -149,7 +169,21 @@ Khi judge hoàn thành, gửi `POST /api/internal/jobs/{job_id}/result` với c�
 {"verdict":"AC","score":100,"time_ms":3,"memory_kb":12000,"results":[{"test_idx":1,"verdict":"AC","time_ms":3,"memory_kb":12000,"log":""}]}
 ```
 
-Lệnh claim trả cả mã nguồn và danh sách hash testcase. Endpoint testcase trả byte gốc để worker cache cục bộ theo hash. Các API dữ liệu `/api/*` yêu cầu access token chủ; `/api/auth/login` dùng mật khẩu trong `.env`, còn `/api/internal/*` dùng `JUDGE_SECRET`.
+Lệnh claim trả cả mã nguồn và danh sách hash testcase. Endpoint testcase trả byte gốc để worker cache cục bộ theo hash. API dữ liệu yêu cầu access token đăng nhập; bài riêng chỉ hiện với owner/quản trị và chủ bài. Bài bị ẩn trả `404` cả khi mở URL trực tiếp hoặc nộp. `/api/auth/login` nhận `username` và `password`; owner vẫn có thể đăng nhập bằng mật khẩu trong `.env`. Các API `/api/internal/*` dùng `JUDGE_SECRET`.
+
+Tạo tài khoản thành viên bằng token owner:
+
+```bash
+curl -s -X POST http://localhost:8000/api/admin/users \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"username":"member-a","display_name":"Member A","password":"choose-a-long-password"}'
+```
+
+Trong trang **Quản trị**, trường **Quyền xem bài** cho phép chọn Công khai, Riêng tư hoặc Nhóm. Bài riêng được loại khỏi danh sách, tìm kiếm, bài nộp và thống kê công khai. Bài nhóm chỉ hiển thị với thành viên; bài chuyển sang riêng tư nếu nhóm bị xóa.
+
+Mục **Nhóm của tôi** hỗ trợ tạo nhóm, đổi tên, xóa nhóm, thêm/xóa thành viên theo username và rời nhóm. Chỉ chủ nhóm mới có thể quản lý thành viên. Tài khoản owner hệ thống có thể xem danh sách nhóm để quản trị nhưng không thay chủ nhóm thêm/xóa thành viên. Chọn nhóm ở form quản trị bài để chia sẻ nội dung.
+
+Migration `0010_users_and_visibility` giữ owner cũ, gắn bài nộp cũ với owner và chuyển thống kê ngày thành dữ liệu theo tài khoản; `0011_groups` tạo bảng nhóm và thành viên.
 
 ## Endpoint chính
 
@@ -169,6 +203,13 @@ Lệnh claim trả cả mã nguồn và danh sách hash testcase. Endpoint testc
 | `POST` | `/api/submissions` | Nhận code, lưu gzip và enqueue job |
 | `GET` | `/api/submissions` | Lọc theo slug, verdict, ngôn ngữ; cursor pagination |
 | `GET` | `/api/submissions/{id}` | Xem verdict từng test; `?include_code=true` để lấy code |
+| `GET` | `/api/profile` | Thống kê hồ sơ và huy hiệu |
+| `GET` | `/api/stats/activity?from=&to=` | Hoạt động từng ngày theo Asia/Ho_Chi_Minh |
+| `GET` | `/api/stats/points-history?from=&to=` | Điểm tích lũy theo ngày |
+| `GET/PATCH` | `/api/settings` and `/api/settings/background` | Đọc cài đặt, chọn preset nền |
+| `PATCH` | `/api/settings/profile` | Cập nhật tên, email và giới thiệu |
+| `POST` | `/api/settings/profile/avatar` | Tải avatar và nén WebP |
+| `POST` | `/api/settings/background-image` | Tải ảnh nền và nén WebP |
 | `POST` | `/api/internal/jobs/claim` | Claim job với lease 5 phút |
 | `POST` | `/api/internal/jobs/{id}/heartbeat` | Gia hạn lease job đang chạy thêm 5 phút |
 | `GET` | `/api/internal/testcases/{hash}` | Tải object testcase theo hash |

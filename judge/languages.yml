@@ -1,7 +1,7 @@
 cpp17:
   image: gcc:14-bookworm
   source: Main.cpp
-  compile: [g++, -std=c++17, -O2, -pipe, Main.cpp, -o, Main]
+  compile: [g++, -std=c++17, -O2, -pipe, -DONLINE_JUDGE, Main.cpp, -o, Main]
   run: [./Main]
 python3:
   image: python:3.12-slim

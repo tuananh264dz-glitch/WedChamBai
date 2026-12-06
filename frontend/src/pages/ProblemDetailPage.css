@@ -1,0 +1,8 @@
+.problem-export-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.problem-export-actions .secondary-button { white-space: nowrap; }
+.problem-export-actions .pdf-link { white-space: nowrap; }
+.export-error { margin: -10px 0 14px; }
+@media(max-width: 560px) {
+  .problem-export-actions { justify-content: flex-end; }
+  .problem-export-actions button { font-size: 13px; padding-inline: 8px; }
+}

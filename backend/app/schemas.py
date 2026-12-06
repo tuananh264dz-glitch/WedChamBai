@@ -5,7 +5,41 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class LoginRequest(BaseModel):
+    username: str = Field(default="owner", min_length=1, max_length=40)
     password: str
+
+
+class UserCreate(BaseModel):
+    username: str = Field(min_length=3, max_length=40, pattern=r"^[a-zA-Z0-9_-]+$")
+    display_name: str = Field(min_length=1, max_length=80)
+    password: str = Field(min_length=8, max_length=256)
+
+
+class GroupCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+
+
+class GroupUpdate(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+
+
+class GroupMemberAdd(BaseModel):
+    username: str = Field(min_length=1, max_length=40)
+
+
+class ProfileUpdate(BaseModel):
+    display_name: str = Field(min_length=1, max_length=80)
+    email: str = Field(default="", max_length=254)
+    bio: str = Field(default="", max_length=1000)
+
+
+class PasswordUpdate(BaseModel):
+    current_password: str = Field(min_length=1, max_length=256)
+    new_password: str = Field(min_length=8, max_length=256)
+
+
+class BackgroundUpdate(BaseModel):
+    preset: Literal["bamboo-gradient", "bamboo-forest", "night", "custom"]
 
 
 class TokenResponse(BaseModel):
@@ -22,6 +56,9 @@ class ProblemCreate(BaseModel):
     constraints: str = ""
     time_limit_ms: int = Field(default=1000, ge=1, le=600000)
     memory_limit_mb: int = Field(default=256, ge=1, le=65536)
+    total_points: float = Field(default=100, gt=0, le=1_000_000)
+    visibility: Literal["public", "private", "group"] = "public"
+    group_id: int | None = None
     samples: list[dict[str, str]] = Field(default_factory=list)
     difficulty: str | None = None
     tags: list[str] = Field(default_factory=list)
@@ -90,9 +127,12 @@ class ProblemUpdate(BaseModel):
     constraints: str | None = None
     time_limit_ms: int | None = Field(default=None, ge=1, le=600000)
     memory_limit_mb: int | None = Field(default=None, ge=1, le=65536)
+    total_points: float | None = Field(default=None, gt=0, le=1_000_000)
     samples: list[dict[str, str]] | None = None
     difficulty: str | None = None
     tags: list[str] | None = None
+    visibility: Literal["public", "private", "group"] | None = None
+    group_id: int | None = None
 
 
 class TestcaseCreate(BaseModel):
@@ -122,6 +162,7 @@ class GenerationSolutionInput(BaseModel):
 class GeneratorInput(BaseModel):
     code: str = Field(min_length=1, max_length=100_000)
     params: dict = Field(default_factory=dict)
+    validator_code: str | None = Field(default=None, max_length=100_000)
 
 
 class GenerationRunInput(BaseModel):
@@ -158,10 +199,18 @@ class ProblemResponse(BaseModel):
     constraints: str
     time_limit_ms: int
     memory_limit_mb: int
+    total_points: float = 100
+    owner_id: int = 1
+    visibility: str = "public"
+    group_id: int | None = None
     samples: list[dict[str, str]]
     difficulty: str | None
     tags: list[str]
     testcase_count: int = 0
+    solvers_count: int = 0
+    submission_count: int = 0
+    accepted_submissions: int = 0
+    ac_rate: float = 0
     created_at: datetime
     updated_at: datetime
 
@@ -174,15 +223,25 @@ class SubmissionCreate(BaseModel):
 
 class TestResultInput(BaseModel):
     test_idx: int = Field(ge=1)
-    verdict: Literal["AC", "WA", "TLE", "MLE", "RE", "CE"]
+    verdict: Literal["AC", "WA", "TLE", "MLE", "RE", "CE", "OLE"]
     time_ms: int | None = Field(default=None, ge=0)
     memory_kb: int | None = Field(default=None, ge=0)
     log: str = ""
+    sample_input: str | None = Field(default=None, max_length=100_000)
+    sample_expected: str | None = Field(default=None, max_length=100_000)
+    sample_actual: str | None = Field(default=None, max_length=100_000)
+    sample_truncated: bool = False
+
+
+class JobProgressInput(BaseModel):
+    phase: Literal["COMPILING", "TESTING"]
+    current_test: int = Field(default=0, ge=0)
+    test_result: TestResultInput | None = None
 
 
 class JudgeResultInput(BaseModel):
-    verdict: Literal["AC", "WA", "TLE", "MLE", "RE", "CE"]
-    score: float = Field(ge=0, le=100)
+    verdict: Literal["AC", "WA", "TLE", "MLE", "RE", "CE", "OLE"]
+    score: float = Field(ge=0, le=1_000_000)
     time_ms: int | None = Field(default=None, ge=0)
     memory_kb: int | None = Field(default=None, ge=0)
     results: list[TestResultInput] = Field(default_factory=list)

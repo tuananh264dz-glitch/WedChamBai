@@ -8,25 +8,46 @@ export type Problem = {
   constraints: string;
   time_limit_ms: number;
   memory_limit_mb: number;
+  total_points: number;
+  owner_id?: number;
+  visibility: "public" | "private" | "group";
+  group_id?: number | null;
   samples: { input: string; output: string; explanation?: string }[];
   difficulty: string | null;
   tags: string[];
   testcase_count: number;
+  solvers_count?: number;
+  submission_count?: number;
+  accepted_submissions?: number;
+  ac_rate?: number;
   created_at: string;
   updated_at: string;
+};
+
+export type GroupSummary = { id: number; name: string; owner_id: number; owner_username: string; role: string | null; member_count: number };
+export type GroupDetails = GroupSummary & {
+  members: { username: string; display_name: string; role: "owner" | "member" }[];
+  problems: { slug: string; title: string; visibility: string }[];
 };
 
 export type Submission = {
   id: number;
   problem_slug: string;
   problem_title?: string;
+  username?: string;
   language: string;
   verdict: string;
   score: number;
+  total_points: number;
+  passed_tests: number;
+  is_first_ac?: boolean;
+  progress_phase: "QUEUED" | "COMPILING" | "TESTING" | "DONE";
+  current_test: number;
+  total_tests: number;
   time_ms: number | null;
   memory_kb: number | null;
   created_at: string;
-  results?: { test_idx: number; verdict: string; time_ms: number | null; memory_kb: number | null; log: string }[];
+  results?: { test_idx: number; verdict: string; time_ms: number | null; memory_kb: number | null; log: string; score: number; max_score: number; sample_input?: string | null; sample_expected?: string | null; sample_actual?: string | null; sample_truncated?: boolean }[];
   code?: string;
 };
 
@@ -34,6 +55,28 @@ export type SubmissionDetail = Submission & {
   results: NonNullable<Submission["results"]>;
   code?: string;
 };
+
+export type ProfileSummary = {
+  username: string;
+  display_name: string;
+  email: string | null;
+  bio: string;
+  avatar_url: string | null;
+  solved_problems: number;
+  total_points: number;
+  total_submissions: number;
+  acceptance_rate: number;
+  activity_days: number;
+  current_streak: number;
+  longest_streak: number;
+  badges: { id: string; title: string; earned: boolean }[];
+};
+export type AppearanceSettings = {
+  background_preset: "bamboo-gradient" | "bamboo-forest" | "night" | "custom";
+  background_url: string | null;
+};
+export type ActivityDay = { date: string; submissions: number; accepted: number; points_gained: number };
+export type PointHistoryDay = { date: string; total_points: number };
 
 export type Language = "cpp17" | "python3" | "java";
 

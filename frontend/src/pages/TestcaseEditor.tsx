@@ -3,7 +3,7 @@ import { ArrowDown, ArrowUp, Download, FileArchive, Plus, Save, Trash2 } from "l
 import { addTestcase, deleteTestcase, downloadTestcaseFile, downloadTestcasesZip, getTestcase, getTestcases, rejudgeProblem, reorderTestcases, replaceTestcaseFile, saveTestcase, uploadTestcases, type TestcaseDetail, type TestcaseRow } from "../lib/api";
 import GenerationPanel from "./GenerationPanel";
 
-const sourceName: Record<TestcaseRow["source"], string> = { manual: "Tay", generated: "Tự sinh · cần kiểm tra", import: "Import" };
+const sourceName: Record<TestcaseRow["source"], string> = { manual: "Tay", generated: "Tự sinh", import: "Import" };
 const blankDetail: TestcaseDetail = { id: 0, idx: 0, source: "manual", locked: true, is_sample: false, weight: 1, size_bytes: 0, input: "", output: "", input_truncated: false, output_truncated: false, input_size_bytes: 0, output_size_bytes: 0 };
 
 export default function TestcaseEditor({ slug, onChanged }: { slug: string; onChanged: () => void }) {

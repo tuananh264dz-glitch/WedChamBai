@@ -1,4 +1,4 @@
-import type { BulkImportPreview, BulkImportResult, GeneratedTests, Language, PdfDraftsResponse, PdfExtraction, Problem, ProblemInput, Submission, SubmissionDetail } from "./types";
+import type { ActivityDay, AppearanceSettings, BulkImportPreview, BulkImportResult, GeneratedTests, GroupDetails, GroupSummary, Language, PdfDraftsResponse, PdfExtraction, PointHistoryDay, Problem, ProblemInput, ProfileSummary, Submission, SubmissionDetail } from "./types";
 
 const base = (import.meta.env.VITE_API_BASE as string | undefined) ?? "";
 
@@ -10,7 +10,12 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(`${base}${path}`, { ...init, headers });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
-    throw new Error(errorMessage(body.detail) || `API lỗi (${response.status})`);
+    const detail = errorMessage(body.detail);
+    if (response.status === 401 && path !== "/api/auth/login" && detail !== "Owner account required") {
+      localStorage.removeItem("oj-token");
+      window.dispatchEvent(new Event("pandacode-auth-expired"));
+    }
+    throw new Error(detail || `API lỗi (${response.status})`);
   }
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
@@ -28,15 +33,47 @@ function errorMessage(value: unknown): string {
   return "";
 }
 
-export async function login(password: string) {
+export async function login(username: string, password: string) {
   return request<{ access_token: string; token_type: string }>("/api/auth/login", {
-    method: "POST", body: JSON.stringify({ password }),
+    method: "POST", body: JSON.stringify({ username, password }),
   });
 }
 
 export const getProblems = (q = "") => request<Problem[]>(`/api/problems?limit=100${q ? `&q=${encodeURIComponent(q)}` : ""}`);
+export const getProblemPage = (params: { q: string; page: number; limit: number; sort: string; order: "asc" | "desc"; tag: string; difficulty: string; hideSolved: boolean }) => {
+  const query = new URLSearchParams({ q: params.q, page: String(params.page), limit: String(params.limit), sort: params.sort, order: params.order, hide_solved: String(params.hideSolved) });
+  if (params.tag) query.set("tag", params.tag);
+  if (params.difficulty) query.set("difficulty", params.difficulty);
+  return request<{ items: Problem[]; total: number; page: number; page_size: number }>(`/api/problems?${query}`);
+};
 export const getProblem = (slug: string) => request<Problem>(`/api/problems/${encodeURIComponent(slug)}`);
+export const getGroups = () => request<GroupSummary[]>("/api/groups");
+export const createGroup = (name: string) => request<GroupSummary>("/api/groups", { method: "POST", body: JSON.stringify({ name }) });
+export const getGroup = (id: number) => request<GroupDetails>(`/api/groups/${id}`);
+export const renameGroup = (id: number, name: string) => request<GroupSummary>(`/api/groups/${id}`, { method: "PATCH", body: JSON.stringify({ name }) });
+export const deleteGroup = (id: number) => request<void>(`/api/groups/${id}`, { method: "DELETE" });
+export const addGroupMember = (id: number, username: string) => request<GroupDetails["members"][number]>(`/api/groups/${id}/members`, { method: "POST", body: JSON.stringify({ username }) });
+export const removeGroupMember = (id: number, username: string) => request<void>(`/api/groups/${id}/members/${encodeURIComponent(username)}`, { method: "DELETE" });
+export const leaveGroup = (id: number) => request<void>(`/api/groups/${id}/leave`, { method: "POST" });
 export const getSubmissions = (params = "") => request<Submission[]>(`/api/submissions?limit=100${params}`);
+export const getProfile = () => request<ProfileSummary>("/api/profile");
+export const getUserProfile = (username: string) => request<ProfileSummary>(`/api/users/${encodeURIComponent(username)}/profile`);
+export const saveProfile = (data: Pick<ProfileSummary, "display_name" | "email" | "bio">) => request<Pick<ProfileSummary, "display_name" | "email" | "bio">>("/api/settings/profile", { method: "PATCH", body: JSON.stringify(data) });
+export const changePassword = (current_password: string, new_password: string) => request<{ message: string }>("/api/settings/password", { method: "PATCH", body: JSON.stringify({ current_password, new_password }) });
+export const uploadProfileAvatar = (file: File) => {
+  const form = new FormData(); form.append("file", file);
+  return request<{ avatar_url: string; size_bytes: number }>("/api/settings/profile/avatar", { method: "POST", body: form });
+};
+export const getAppearanceSettings = () => request<AppearanceSettings>("/api/settings");
+export const saveBackgroundPreset = (preset: AppearanceSettings["background_preset"]) => request<AppearanceSettings>("/api/settings/background", { method: "PATCH", body: JSON.stringify({ preset }) });
+export const uploadBackgroundImage = (file: File) => {
+  const form = new FormData(); form.append("file", file);
+  return request<AppearanceSettings & { size_bytes: number }>("/api/settings/background-image", { method: "POST", body: form });
+};
+export const getActivity = (from: string, to: string) => request<ActivityDay[]>(`/api/stats/activity?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
+export const getUserActivity = (username: string, from: string, to: string) => request<ActivityDay[]>(`/api/users/${encodeURIComponent(username)}/activity?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
+export const getUserPointsHistory = (username: string, from: string, to: string) => request<PointHistoryDay[]>(`/api/users/${encodeURIComponent(username)}/points-history?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
+export const getPointsHistory = (from: string, to: string) => request<PointHistoryDay[]>(`/api/stats/points-history?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
 export const getSubmission = (id: number, includeCode = false) => request<SubmissionDetail>(`/api/submissions/${id}${includeCode ? "?include_code=true" : ""}`);
 export const submitCode = (problem_slug: string, language: Language, code: string) =>
   request<{ id: number; verdict: string }>("/api/submissions", {
@@ -62,7 +99,7 @@ export const uploadTestcases = (slug: string, file: File) => {
 export type TestcaseRow = { id: number; idx: number; source: "manual" | "generated" | "import"; locked: boolean; is_sample: boolean; weight: number; size_bytes: number };
 export type TestcaseDetail = TestcaseRow & { input: string; output: string; input_truncated: boolean; output_truncated: boolean; input_size_bytes: number; output_size_bytes: number };
 export type GenerationDraftTest = { input: string; output: string; group: "small" | "boundary" | "random" | "special"; keep: boolean };
-export type GenerationConfig = { reference: { role: "reference" | "brute"; language: Language; code: string } | null; brute: { role: "brute"; language: Language; code: string } | null; generator: { language: "python3"; code: string; params: Record<string, unknown> } | null; ai_available: boolean; max_testcases: number; existing_testcases: number };
+export type GenerationConfig = { reference: { role: string; language: Language; code: string } | null; brute: { role: string; language: Language; code: string } | null; generator: { language: string; code: string; params: Record<string, unknown>; validator_code?: string | null } | null; ai_available: boolean; max_testcases: number; existing_testcases: number };
 const problemTestcases = (slug: string) => `/api/problems/${encodeURIComponent(slug)}/testcases`;
 export const getTestcases = (slug: string) => request<TestcaseRow[]>(problemTestcases(slug));
 export const getTestcase = (slug: string, idx: number) => request<TestcaseDetail>(`${problemTestcases(slug)}/${idx}`);
@@ -90,13 +127,14 @@ async function downloadFile(path: string, fallback: string) {
 }
 export const downloadTestcaseFile = (slug: string, idx: number, field: "input" | "output") => downloadFile(`${problemTestcases(slug)}/${idx}/download?field=${field}`, `${idx}.${field === "input" ? "in" : "out"}`);
 export const downloadTestcasesZip = (slug: string) => downloadFile(`${problemTestcases(slug)}.zip`, `${slug}-testcases.zip`);
+export const downloadProblemZip = (slug: string) => downloadFile(`/api/problems/${encodeURIComponent(slug)}/export.zip`, `${slug}.zip`);
 export const rejudgeProblem = (slug: string) => request<{ queued_count: number }>(`/api/problems/${encodeURIComponent(slug)}/rejudge`, { method: "POST" });
 const generationPath = (slug: string) => `/api/problems/${encodeURIComponent(slug)}/generation`;
 export const getGenerationConfig = (slug: string) => request<GenerationConfig>(`${generationPath(slug)}/config`);
 export const saveGenerationSolution = (slug: string, role: "reference" | "brute", language: Language, code: string) => request<{ saved: boolean }>(`${generationPath(slug)}/solutions/${role}`, { method: "PUT", body: JSON.stringify({ role, language, code }) });
 export const deleteBruteSolution = (slug: string) => request<void>(`${generationPath(slug)}/solutions/brute`, { method: "DELETE" });
-export const saveGenerator = (slug: string, code: string, params: Record<string, unknown>) => request<{ saved: boolean }>(`${generationPath(slug)}/generator`, { method: "PUT", body: JSON.stringify({ code, params }) });
-export const generateAiCode = (slug: string, kind: "solution" | "generator", language: Language = "python3") => request<{ code: string | null; prompt: string; ai_available: boolean; message: string }>(`${generationPath(slug)}/ai/${kind}?language=${language}`, { method: "POST" });
+export const saveGenerator = (slug: string, code: string, params: Record<string, unknown>, validator_code?: string) => request<{ saved: boolean }>(`${generationPath(slug)}/generator`, { method: "PUT", body: JSON.stringify({ code, params, validator_code: validator_code || null }) });
+export const generateAiCode = (slug: string, kind: "solution" | "generator", language: Language) => request<{ code: string | null; prompt: string; ai_available: boolean; message: string }>(`${generationPath(slug)}/ai/${kind}?language=${language}`, { method: "POST" });
 export const createGenerationRun = (slug: string, seed: number, groups: Record<"small" | "boundary" | "random" | "special", number>) => request<{ id: number; status: string }>(`${generationPath(slug)}/runs`, { method: "POST", body: JSON.stringify({ seed, groups }) });
 export const getGenerationRun = (slug: string, id: number) => request<{ id: number; status: string; tests: GenerationDraftTest[]; warning: string; error: string }>(`${generationPath(slug)}/runs/${id}`);
 export const applyGenerationRun = (slug: string, id: number, tests: GenerationDraftTest[]) => request<{ applied_count: number; testcase_count: number }>(`${generationPath(slug)}/runs/${id}/apply`, { method: "POST", body: JSON.stringify({ tests }) });

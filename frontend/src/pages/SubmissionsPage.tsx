@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ChevronLeft, ChevronRight, CircleUserRound, Code2, PieChart, Search } from "lucide-react";
 import PageHeading from "../components/PageHeading";
 import Loading from "../components/Loading";
@@ -9,21 +9,24 @@ import type { Submission } from "../lib/types";
 const pageSize = 12;
 
 export default function SubmissionsPage() {
+  const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const [all, setAll] = useState<Submission[]>([]);
   const [loading, setLoading] = useState(true);
   const [status, setStatus] = useState(searchParams.get("verdict") ?? "Tất cả");
   const [language, setLanguage] = useState("Tất cả");
   const [problem, setProblem] = useState(searchParams.get("problem") ?? "");
+  const [day, setDay] = useState(searchParams.get("date") ?? "");
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(0);
 
   useEffect(() => {
-    getSubmissions().then(setAll).finally(() => setLoading(false));
-  }, []);
+    getSubmissions(day ? `&date=${encodeURIComponent(day)}` : "").then(setAll).finally(() => setLoading(false));
+  }, [day]);
 
   const filtered = all.filter(s => (status === "Tất cả" || s.verdict === status) &&
     (language === "Tất cả" || s.language === language) &&
+    (!day || new Date(s.created_at).toLocaleDateString("en-CA", { timeZone: "Asia/Ho_Chi_Minh" }) === day) &&
     (!problem || s.problem_slug.includes(problem)) &&
     (!query || `${s.problem_title ?? ""} ${s.problem_slug}`.toLowerCase().includes(query.toLowerCase())));
   const rows = filtered.slice(page * pageSize, (page + 1) * pageSize);
@@ -41,10 +44,12 @@ export default function SubmissionsPage() {
       <section>
         <div className="pagination-row"><div className="pagination"><button disabled={page === 0} onClick={() => setPage(Math.max(0, page - 1))}><ChevronLeft size={15} /></button>{Array.from({ length: Math.min(total, 5) }, (_, i) => <button key={i} className={page === i ? "current" : ""} onClick={() => setPage(i)}>{i + 1}</button>)}{total > 5 && <span>…</span>}<button disabled={page >= total - 1} onClick={() => setPage(Math.min(total - 1, page + 1))}><ChevronRight size={15} /></button></div><span className="results-count">{filtered.length} bài nộp</span></div>
         {loading ? <Loading /> : <div className="submission-list">
-          {rows.map(s => <article className="submission-row" key={s.id}>
-            <div className={`score-box ${s.verdict === "AC" ? "score-ac" : "score-fail"}`}><b>{s.verdict === "AC" ? `${s.score.toFixed(0)} / 100` : s.verdict}</b><span>{s.verdict} | {s.language === "cpp17" ? "C++17" : s.language === "python3" ? "Python 3" : "Java"}</span></div>
-            <div className="submission-main"><Link to={`/submissions/${s.id}`} className="submission-title">{s.problem_title ?? s.problem_slug}</Link><div className="submission-sub"><span>chủ hệ thống</span><time>{new Date(s.created_at).toLocaleString("vi-VN")}</time></div></div>
-            <div className="submission-links"><Link to={`/submissions/${s.id}`}>xem</Link><Link to={`/submissions/${s.id}?code=true`}>mã nguồn</Link></div>
+          {rows.map(s => <article className="submission-row" key={s.id} role="link" tabIndex={0} aria-label={`${s.problem_title ?? s.problem_slug} · ${s.passed_tests}/${s.total_tests} · ${s.verdict}`}
+            onClick={() => navigate(`/submissions/${s.id}`)}
+            onKeyDown={event => { if (event.key === "Enter") navigate(`/submissions/${s.id}`); }}>
+            <div className={`score-box score-${s.verdict.toLowerCase()}`}><b>{s.passed_tests} / {s.total_tests}</b><span>{s.verdict} | {s.language === "cpp17" ? "C++17" : s.language === "python3" ? "Python 3" : "Java"}</span></div>
+            <div className="submission-main"><Link to={`/submissions/${s.id}`} className="submission-title" onClick={event => event.stopPropagation()}>{s.problem_title ?? s.problem_slug}</Link><div className="submission-sub"><Link to={`/user/${s.username ?? "owner"}`} onClick={event => event.stopPropagation()}>{s.username ?? "owner"}</Link><time>{formatSubmissionTime(s.created_at)}</time></div></div>
+            <div className="submission-links"><Link to={`/submissions/${s.id}`} onClick={event => event.stopPropagation()}>xem</Link><Link to={`/submissions/${s.id}?code=true`} onClick={event => event.stopPropagation()}>mã nguồn</Link></div>
             <div className="submission-metrics"><b>{s.time_ms == null ? "—" : `${(s.time_ms / 1000).toFixed(2)}s`}</b><span>{s.memory_kb == null ? "—" : `${(s.memory_kb / 1024).toFixed(1)} MB`}</span></div>
           </article>)}
           {rows.length === 0 && <div className="empty-state">Chưa có bài nộp phù hợp.</div>}
@@ -54,9 +59,10 @@ export default function SubmissionsPage() {
         <div className="filter-card compact-filter">
           <div className="card-title">Lọc các bài nộp <Search size={20} /></div>
           <div className="filter-content">
-            <label className="field-label">Trạng thái<select value={status} onChange={e => { setStatus(e.target.value); setPage(0); }}><option>Tất cả</option>{["AC", "WA", "TLE", "MLE", "RE", "CE", "QUEUED", "RUNNING"].map(v => <option key={v}>{v}</option>)}</select></label>
+            <label className="field-label">Trạng thái<select value={status} onChange={e => { setStatus(e.target.value); setPage(0); }}><option>Tất cả</option>{["AC", "WA", "TLE", "MLE", "OLE", "RE", "CE", "QUEUED", "RUNNING"].map(v => <option key={v}>{v}</option>)}</select></label>
             <label className="field-label">Ngôn ngữ<select value={language} onChange={e => setLanguage(e.target.value)}><option>Tất cả</option><option value="cpp17">C++17</option><option value="python3">Python 3</option><option value="java">Java</option></select></label>
             <label className="field-label">Bài tập<input value={problem} onChange={e => setProblem(e.target.value)} placeholder="Lọc theo bài..." /></label>
+            <label className="field-label">Ngày (Hồ Chí Minh)<input type="date" value={day} onChange={e => { setDay(e.target.value); setPage(0); }} /></label>
             <label className="field-label">Từ khóa<input value={query} onChange={e => setQuery(e.target.value)} placeholder="Tìm bài nộp..." /></label>
             <div className="filter-buttons"><button className="primary-button" onClick={() => setPage(0)}>Tìm</button></div>
           </div>
@@ -65,6 +71,13 @@ export default function SubmissionsPage() {
       </aside>
     </div>
   </>;
+}
+
+function formatSubmissionTime(value: string) {
+  const parts = new Intl.DateTimeFormat("vi-VN", { timeZone: "Asia/Ho_Chi_Minh", hour: "numeric", minute: "2-digit", second: "2-digit", day: "2-digit", month: "2-digit", year: "numeric", hour12: true }).formatToParts(new Date(value));
+  const part = (type: string) => parts.find(item => item.type === type)?.value ?? "";
+  const period = part("dayPeriod").toLowerCase().replaceAll(".", "");
+  return `${part("hour")}:${part("minute")}:${part("second")} ${period}, ${part("day")}/${part("month")}/${part("year")}`;
 }
 
 function pieBackground(counts: Record<string, number>) {
