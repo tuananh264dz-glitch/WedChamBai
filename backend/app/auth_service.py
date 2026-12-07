@@ -169,7 +169,10 @@ def google_user(credential: str, db: Session) -> User:
     user = db.scalar(select(User).where(func.lower(User.email) == email))
     now = datetime.now(timezone.utc)
     if user:
-        user.email_verified_at = user.email_verified_at or now
+        if not user.email_verified_at:
+            user.password_hash = None
+            user.token_version += 1
+            user.email_verified_at = now
         db.commit()
         return user
     base = "".join(char for char in email.split("@", 1)[0].lower() if char.isalnum() or char == "_")[:24] or "user"
