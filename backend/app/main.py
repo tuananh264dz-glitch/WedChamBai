@@ -314,6 +314,42 @@ def read_profile(db: Session = Depends(get_db), user: User = Depends(current_use
     return profile_payload(user, db)
 
 
+@app.get("/api/leaderboard")
+def read_leaderboard(db: Session = Depends(get_db), _viewer: User = Depends(current_user)):
+    best_scores = (select(Submission.user_id.label("user_id"),
+                          Submission.problem_id.label("problem_id"),
+                          func.max(Submission.score).label("score"))
+        .join(Problem, Problem.id == Submission.problem_id)
+        .where(Submission.verdict == "AC", Problem.visibility == "public")
+        .group_by(Submission.user_id, Submission.problem_id)
+        .subquery())
+    totals = (select(best_scores.c.user_id,
+                     func.sum(best_scores.c.score).label("points"),
+                     func.count(best_scores.c.problem_id).label("solved"))
+        .group_by(best_scores.c.user_id)
+        .subquery())
+    rating_ids = (select(RatingHistory.user_id,
+                         func.max(RatingHistory.id).label("rating_id"))
+        .group_by(RatingHistory.user_id)
+        .subquery())
+    ratings = dict(db.execute(select(RatingHistory.user_id, RatingHistory.rating)
+        .join(rating_ids, RatingHistory.id == rating_ids.c.rating_id)).all())
+    rows = db.execute(select(User,
+            func.coalesce(totals.c.points, 0).label("points"),
+            func.coalesce(totals.c.solved, 0).label("solved"))
+        .outerjoin(totals, totals.c.user_id == User.id)
+        .order_by(func.coalesce(totals.c.points, 0).desc(),
+                  func.coalesce(totals.c.solved, 0).desc(),
+                  User.username.collate("NOCASE"))).all()
+    return [{"rank": index, "username": user.username,
+             "display_name": user.display_name or user.username,
+             "is_owner": user.role == "owner",
+             "rating": ratings.get(user.id, 1200),
+             "points": round(float(points or 0), 2),
+             "solved": int(solved or 0)}
+            for index, (user, points, solved) in enumerate(rows, start=1)]
+
+
 @app.get("/api/users/{username}/profile")
 def read_public_profile(username: str, db: Session = Depends(get_db), _viewer: User = Depends(current_user)):
     user = db.scalar(select(User).where(User.username == username))

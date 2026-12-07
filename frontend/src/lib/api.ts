@@ -60,6 +60,8 @@ export const addGroupMember = (id: number, username: string) => request<GroupDet
 export const removeGroupMember = (id: number, username: string) => request<void>(`/api/groups/${id}/members/${encodeURIComponent(username)}`, { method: "DELETE" });
 export const leaveGroup = (id: number) => request<void>(`/api/groups/${id}/leave`, { method: "POST" });
 export const getSubmissions = (params = "") => request<Submission[]>(`/api/submissions?limit=100${params}`);
+export type LeaderboardEntry = { rank: number; username: string; display_name: string; is_owner: boolean; rating: number; points: number; solved: number };
+export const getLeaderboard = () => request<LeaderboardEntry[]>("/api/leaderboard");
 export const getProfile = () => request<ProfileSummary>("/api/profile");
 export const getUserProfile = (username: string) => request<ProfileSummary>(`/api/users/${encodeURIComponent(username)}/profile`);
 export const saveProfile = (data: Pick<ProfileSummary, "display_name" | "email" | "bio">) => request<Pick<ProfileSummary, "display_name" | "email" | "bio">>("/api/settings/profile", { method: "PATCH", body: JSON.stringify(data) });
