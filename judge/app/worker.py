@@ -85,7 +85,14 @@ def normalize_output(raw: bytes) -> str:
 
 
 def read_container_file(container, path: str, limit: int = 4096) -> bytes:
-    result = container.exec_run(["/bin/cat", path], demux=False)
+    if limit < 0:
+        raise ValueError("file read limit must be non-negative")
+    quoted_path = shlex.quote(path)
+    shell = f"test -f {quoted_path} && test ! -L {quoted_path} && exec /usr/bin/head -c {limit} -- {quoted_path}"
+    result = container.exec_run(
+        ["/usr/bin/timeout", "-k", "1s", "2s", "/bin/sh", "-lc", shell], demux=False)
+    if result.exit_code != 0:
+        raise RuntimeError(f"Không thể đọc file thường trong sandbox: {path}.")
     output = result.output or b""
     return output[:limit]
 
@@ -337,15 +344,7 @@ MAX_GENERATOR_OUTPUT_BYTES = 64 * 1024 * 1024
 
 
 def bounded_container_file(container, path: str, limit: int) -> bytes:
-    size_result = container.exec_run(["/usr/bin/stat", "-c", "%s", path], demux=False)
-    try:
-        size = int((size_result.output or b"0").strip())
-    except ValueError:
-        raise RuntimeError(f"Không kiểm tra được kích thước file {path} trong sandbox.")
-    if size > limit:
-        raise ValueError(f"Output vượt giới hạn {limit // (1024 * 1024)} MB.")
-    result = container.exec_run(["/usr/bin/head", "-c", str(limit + 1), path], demux=False)
-    content = result.output or b""
+    content = read_container_file(container, path, limit=limit + 1)
     if len(content) > limit:
         raise ValueError(f"Output vượt giới hạn {limit // (1024 * 1024)} MB.")
     return content
