@@ -11,10 +11,10 @@ import VerdictBadge from "../components/VerdictBadge";
 import { getSubmission, getSubmissionAttempts, type SubmissionAttempt } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import type { SubmissionDetail } from "../lib/types";
+import { isTerminalVerdict } from "../lib/submissionStatus";
 import "./SubmissionDetailPage.css";
 
 const languageNames: Record<string, string> = { cpp17: "C++17", python3: "Python 3", java: "Java" };
-const terminal = new Set(["AC", "WA", "TLE", "MLE", "RE", "CE", "SE"]);
 const progressText: Record<string, string> = { QUEUED: "Đang chờ", COMPILING: "Đang biên dịch", TESTING: "Đang chạy test" };
 
 export default function SubmissionDetailPage() {
@@ -38,7 +38,7 @@ export default function SubmissionDetailPage() {
         const next = await getSubmission(Number(id), false);
         if (!active) return;
         setSubmission(previous => ({ ...next, code: next.code ?? previous?.code }));
-        if (!terminal.has(next.verdict)) timer = window.setTimeout(refresh, 1000);
+        if (!isTerminalVerdict(next.verdict)) timer = window.setTimeout(refresh, 1000);
       } catch (e) {
         if (active) setError(e instanceof Error ? e.message : "Không tải được bài nộp");
       }
@@ -64,7 +64,7 @@ export default function SubmissionDetailPage() {
   if (error) return <div className="error-card">{error}</div>;
   if (!submission) return <Loading label="Đang tải bài nộp..." />;
 
-  const pending = !terminal.has(submission.verdict);
+  const pending = !isTerminalVerdict(submission.verdict);
   const resultCount = submission.results.length;
   const total = submission.total_tests || resultCount;
   const progress = pending ? (total ? Math.min(100, resultCount / total * 100) : 4) : 100;
