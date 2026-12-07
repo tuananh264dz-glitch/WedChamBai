@@ -53,6 +53,14 @@ from app.schemas import AccountRegistrationRequest, GoogleLogin, EmailVerificati
 from app.storage import get_object, put_object
 
 MAX_TESTCASE_BYTES = 20 * 1024 * 1024
+
+
+def ensure_testcase_limit(current_count: int, additions: int) -> None:
+    if current_count + additions > settings.max_testcases_per_problem:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Bài tối đa {settings.max_testcases_per_problem} testcase.",
+        )
 TESTCASE_PREVIEW_BYTES = 100 * 1024
 MAX_PROFILE_IMAGE_BYTES = 2 * 1024 * 1024
 MAX_QUEUED_SUBMISSIONS_PER_USER = 5
@@ -1275,6 +1283,7 @@ async def upload_testcases(slug: str, archive: UploadFile = File(...), db: Sessi
             pairs.setdefault(int(name[:-4]), {})["out"] = data
     if not pairs or any(set(pair) != {"in", "out"} for pair in pairs.values()):
         raise HTTPException(status_code=400, detail="ZIP must contain matching 1.in/1.out, 2.in/2.out files")
+    ensure_testcase_limit(0, len(pairs))
     if any(sum(len(content) for content in pair.values()) > MAX_TESTCASE_BYTES for pair in pairs.values()):
         raise HTTPException(status_code=413, detail="Mỗi testcase tối đa 20 MB tính cả Input và Output.")
     old_hashes = set()
@@ -1357,6 +1366,8 @@ def download_testcase_file(slug: str, idx: int, field: str = Query(pattern="^(in
 @app.post("/api/problems/{slug}/testcases/manual", status_code=201)
 def create_testcase(slug: str, data: TestcaseCreate, db: Session = Depends(get_db), _owner=Depends(require_admin)):
     problem = get_problem_or_404(db, slug)
+    current_count = db.scalar(select(func.count(Testcase.id)).where(Testcase.problem_id == problem.id)) or 0
+    ensure_testcase_limit(current_count, 1)
     next_idx = (db.scalar(select(Testcase.idx).where(Testcase.problem_id == problem.id).order_by(Testcase.idx.desc()).limit(1)) or 0) + 1
     input_bytes, output_bytes = data.input.encode("utf-8"), data.output.encode("utf-8")
     if len(input_bytes) + len(output_bytes) > MAX_TESTCASE_BYTES:
@@ -1509,8 +1520,7 @@ def apply_generation_run(slug: str, run_id: int, data: ApplyGenerationInput,
     run = db.scalar(select(GenerationRun).where(GenerationRun.id == run_id, GenerationRun.problem_id == problem.id))
     if not run or run.status != "DRAFT":
         raise HTTPException(status_code=409, detail="Lượt sinh chưa sẵn sàng để áp dụng.")
-    if len(problem.testcases) + len(data.tests) > settings.max_testcases_per_problem:
-        raise HTTPException(status_code=422, detail=f"Áp dụng vượt giới hạn {settings.max_testcases_per_problem} testcase cho bài.")
+    ensure_testcase_limit(len(problem.testcases), len(data.tests))
     idx = max((test.idx for test in problem.testcases), default=0) + 1
     additions = []
     for item in data.tests:
@@ -1745,6 +1755,8 @@ def parse_problem_zip(content: bytes) -> list[tuple[ProblemCreate, list[tuple[by
         if sorted(pairs) != list(range(1, len(pairs) + 1)):
             raise HTTPException(status_code=422, detail=f"{problem.slug}: chỉ số testcase cần liên tục bắt đầu từ 1")
         testcases = [(pairs[idx]["in"], pairs[idx]["out"]) for idx in sorted(pairs)]
+        if len(testcases) > settings.max_testcases_per_problem:
+            raise HTTPException(status_code=422, detail=f"{problem.slug}: vượt giới hạn {settings.max_testcases_per_problem} testcase.")
         result.append((problem, testcases))
     return result
 
