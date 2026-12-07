@@ -168,6 +168,37 @@ class Sandbox:
             except docker.errors.NotFound:
                 pass
 
+    def snapshot_workdir(self) -> bytes:
+        command = ("test -d /tmp/work && test ! -L /tmp/work && cd /tmp/work && "
+                   "/usr/bin/find . -type f -print0 | /bin/tar --create --file=- --null --files-from=-")
+        result = self.container.exec_run(
+            ["/usr/bin/timeout", "-k", "1s", "10s", "/bin/sh", "-lc", command], demux=True)
+        archive, error = result.output or (b"", b"")
+        if result.exit_code != 0:
+            detail = (error or b"").decode("utf-8", errors="replace")[:500]
+            raise RuntimeError(f"Unable to package compiled files: {detail or result.exit_code}")
+        return archive
+
+    def restore_workdir(self, archive: bytes):
+        exec_id = self.docker_client.api.exec_create(
+            self.container.id,
+            ["/usr/bin/timeout", "-k", "1s", "10s", "/bin/tar", "-xf", "-", "-C", "/tmp/work"],
+            stdin=True, stdout=False, stderr=False, user="65534:65534", workdir="/tmp/work",
+        )
+        stream = self.docker_client.api.exec_start(exec_id["Id"], socket=True, tty=False)
+        try:
+            stream._sock.sendall(archive)
+            stream._sock.close()
+        finally:
+            stream.close()
+        deadline = time.monotonic() + 12
+        status = self.docker_client.api.exec_inspect(exec_id["Id"])
+        while status.get("Running") and time.monotonic() < deadline:
+            time.sleep(0.02)
+            status = self.docker_client.api.exec_inspect(exec_id["Id"])
+        if status.get("Running") or status.get("ExitCode") != 0:
+            raise RuntimeError("Unable to copy compiled files into testcase sandbox")
+
     def upload(self, entries: dict[str, bytes]):
         for name, content in entries.items():
             if Path(name).name != name or name in {".", ".."}:
@@ -273,9 +304,12 @@ def run_job(job: dict, backend: Backend, job_id: int, docker_client, languages: 
                                      "log": compile_log.decode("utf-8", errors="replace")[:4096]})
             return {"verdict": "CE", "score": 0, "time_ms": compile_ms,
                     "memory_kb": 0, "results": test_results}
+        build_archive = sandbox.snapshot_workdir()
 
-        backend.progress(job_id, {"phase": "TESTING", "current_test": 0})
-        for testcase in testcases:
+    backend.progress(job_id, {"phase": "TESTING", "current_test": 0})
+    for testcase in testcases:
+        with Sandbox(docker_client, language, memory_limit_mb) as sandbox:
+            sandbox.restore_workdir(build_archive)
             idx = int(testcase["idx"])
             sandbox.upload({"case.in": testcase_inputs[idx]})
             run_command = [part.format(java_heap_mb=max(16, int(memory_limit_mb * 0.70)))
@@ -315,7 +349,8 @@ def run_job(job: dict, backend: Backend, job_id: int, docker_client, languages: 
             verdicts.append(verdict)
             test_result = {"test_idx": idx, "verdict": verdict, "time_ms": elapsed_ms,
                            "memory_kb": test_memory_kb,
-                           "log": stderr.decode("utf-8", errors="replace")[:4096]}
+                           "log": stderr.decode("utf-8", errors="replace")[:4096]
+                                  if testcase.get("is_sample") else ""}
             if testcase.get("is_sample"):
                 sample_input = testcase_inputs[idx]
                 sample_expected = expected_outputs[idx]

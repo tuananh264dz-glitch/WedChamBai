@@ -1951,7 +1951,7 @@ def store_test_result(db: Session, submission_id: int, item, is_sample: bool):
         row = SubmissionResult(submission_id=submission_id, test_idx=item.test_idx)
         db.add(row)
     row.verdict, row.time_ms, row.memory_kb = item.verdict, item.time_ms, item.memory_kb
-    row.log = item.log[:4096]
+    row.log = item.log[:4096] if is_sample or item.verdict == "CE" else ""
     row.sample_input = item.sample_input if is_sample else None
     row.sample_expected = item.sample_expected if is_sample else None
     row.sample_actual = item.sample_actual if is_sample else None
