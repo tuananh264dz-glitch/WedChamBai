@@ -251,7 +251,7 @@ def profile_payload(user: User, db: Session, include_private: bool = True) -> di
     solved = db.scalar(select(func.count(func.distinct(Submission.problem_id))).where(
         Submission.user_id == user.id, Submission.verdict == "AC", Submission.problem_id.in_(visible_problem_ids))) or 0
     best_scores = db.execute(select(Submission.problem_id, func.max(Submission.score)).where(
-        Submission.user_id == user.id, Submission.is_first_ac.is_(True),
+        Submission.user_id == user.id, Submission.verdict == "AC",
         Submission.problem_id.in_(visible_problem_ids)).group_by(Submission.problem_id)).all()
     activity_count = DailyStat.submissions if include_private else DailyStat.public_submissions
     active_rows = db.scalars(select(DailyStat).where(DailyStat.user_id == user.id,
@@ -292,7 +292,7 @@ def profile_payload(user: User, db: Session, include_private: bool = True) -> di
     if best_scores:
         own_points = sum(float(row[1] or 0) for row in best_scores)
         totals = db.execute(select(Submission.user_id, Submission.problem_id, func.max(Submission.score))
-            .where(Submission.is_first_ac.is_(True), Submission.problem_id.in_(visible_problem_ids))
+            .where(Submission.verdict == "AC", Submission.problem_id.in_(visible_problem_ids))
             .group_by(Submission.user_id, Submission.problem_id)).all()
         points = {}
         for uid, _pid, value in totals:
