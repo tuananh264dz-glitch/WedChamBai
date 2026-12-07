@@ -1819,6 +1819,7 @@ def read_submission(submission_id: int, include_code: bool = False, db: Session 
         raise HTTPException(status_code=404, detail="Submission not found")
     if include_code and s.user_id != user.id and not is_admin(user):
         raise HTTPException(status_code=403, detail="Bạn chỉ được xem mã nguồn bài nộp của mình.")
+    can_see_logs = s.user_id == user.id or is_admin(user)
     owner = db.get(User, s.user_id)
     result = {"id": s.id, "problem_slug": s.problem.slug, "problem_title": s.problem.title,
               "username": owner.username if owner else "unknown", "attempt_no": s.attempt_no,
@@ -1830,7 +1831,7 @@ def read_submission(submission_id: int, include_code: bool = False, db: Session 
               "progress_phase": s.progress_phase, "current_test": s.current_test, "total_tests": s.total_tests,
               "created_at": s.created_at,
               "results": [{"test_idx": r.test_idx, "verdict": r.verdict, "time_ms": r.time_ms,
-                           "memory_kb": r.memory_kb, "log": r.log,
+                           "memory_kb": r.memory_kb, "log": r.log if can_see_logs else "",
                            "score": 1 if r.verdict == "AC" else 0,
                            "max_score": 1,
                            "sample_input": r.sample_input, "sample_expected": r.sample_expected,
