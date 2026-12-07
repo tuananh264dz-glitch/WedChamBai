@@ -63,7 +63,7 @@ export default function SubmissionsPage() {
         <div className="filter-card compact-filter">
           <div className="card-title">Lọc các bài nộp <Search size={20} /></div>
           <div className="filter-content">
-            <label className="field-label">Trạng thái<select value={status} onChange={e => { setStatus(e.target.value); setPage(0); }}><option>Tất cả</option>{["AC", "WA", "TLE", "MLE", "OLE", "RE", "CE", "QUEUED", "RUNNING"].map(v => <option key={v}>{v}</option>)}</select></label>
+            <label className="field-label">Trạng thái<select value={status} onChange={e => { setStatus(e.target.value); setPage(0); }}><option>Tất cả</option>{["AC", "WA", "TLE", "MLE", "OLE", "RE", "CE", "SE", "QUEUED", "RUNNING"].map(v => <option key={v}>{v}</option>)}</select></label>
             <label className="field-label">Ngôn ngữ<select value={language} onChange={e => setLanguage(e.target.value)}><option>Tất cả</option><option value="cpp17">C++17</option><option value="python3">Python 3</option><option value="java">Java</option></select></label>
             <label className="field-label">Bài tập<input value={problem} onChange={e => setProblem(e.target.value)} placeholder="Lọc theo bài..." /></label>
             <label className="field-label">Ngày (Hồ Chí Minh)<input type="date" value={day} onChange={e => { setDay(e.target.value); setPage(0); }} /></label>

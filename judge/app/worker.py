@@ -57,6 +57,10 @@ class Backend:
         response = self.client.post(f"/api/internal/jobs/{job_id}/generation-result", json=payload)
         response.raise_for_status()
 
+    def fail(self, job_id: int, error: str):
+        response = self.client.post(f"/api/internal/jobs/{job_id}/failure", json={"error": error[:2000]})
+        response.raise_for_status()
+
     def testcase(self, digest: str) -> bytes:
         target = CACHE_DIR / digest[:2] / digest
         if target.is_file():
@@ -511,6 +515,7 @@ def main():
     languages = load_languages()
     log.info("Judge worker connected to backend at %s; languages=%s", BACKEND_URL, ",".join(languages))
     while True:
+        job_id = None
         try:
             job = backend.claim()
             if job is None:
@@ -522,18 +527,26 @@ def main():
                 if job.get("job_type") == "generate":
                     result = ({"tests": [], "error": "Không lấy được dữ liệu generation run."}
                               if job.get("invalid") else run_generation_job(job, docker_client, languages))
+                    if result.get("error"):
+                        backend.fail(job_id, result["error"])
+                    else:
+                        backend.report_generation(job_id, result)
                 else:
                     result = run_job(job, backend, job_id, docker_client, languages)
             if job.get("job_type") == "generate":
-                backend.report_generation(job_id, result)
                 log.info("Finished generation job %s: %s", job_id, "failed" if result.get("error") else "draft ready")
             else:
                 backend.report(job_id, result)
                 log.info("Finished job %s: %s %.2f%%", job_id, result["verdict"], result["score"])
         except KeyboardInterrupt:
             break
-        except Exception:
+        except Exception as exc:
             log.exception("Judge worker iteration failed")
+            if job_id is not None:
+                try:
+                    backend.fail(job_id, str(exc))
+                except Exception:
+                    log.exception("Could not report failure for job %s", job_id)
             time.sleep(POLL_INTERVAL_SECONDS)
 
 

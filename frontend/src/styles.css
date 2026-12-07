@@ -9,6 +9,7 @@
 @media print{.topbar,.problem-side,.editor-section,.footer,.problem-export-actions,.export-error{display:none!important}body{background:#fff!important;background-image:none!important;color:#111!important}.site-root,.page-shell,.problem-detail-grid,.problem-statement{width:100%;margin:0;padding:0;background:#fff!important;box-shadow:none!important;backdrop-filter:none!important}.problem-detail-grid{display:block}.detail-heading{margin:0 0 12pt;padding:0 0 8pt}.problem-statement{font-size:12pt}.statement-meta,.sample-pair pre{break-inside:avoid}.problem-statement h2{break-after:avoid}}
 /* Output limit verdict styling. */
 .verdict-ole{background:#fff0cc;color:#92610a}
+.verdict-se{background:#ffe1dc;color:#a93223}
 .score-ac{background:#4ce63a;color:#105422}
 .score-wa{background:#ccc;color:#202020}
 .score-wa span{color:#d73564}

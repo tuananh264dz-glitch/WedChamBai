@@ -268,6 +268,10 @@ class JobProgressInput(BaseModel):
     test_result: TestResultInput | None = None
 
 
+class JobFailureInput(BaseModel):
+    error: str = Field(default="", max_length=2000)
+
+
 class JudgeResultInput(BaseModel):
     verdict: Literal["AC", "WA", "TLE", "MLE", "RE", "CE", "OLE"]
     score: float = Field(ge=0, le=1_000_000)

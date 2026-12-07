@@ -28,9 +28,13 @@ def _expire_pending_codes() -> None:
     while True:
         time.sleep(30)
         now = datetime.now(timezone.utc)
+        monotonic_now = time.monotonic()
         with _lock:
             for email in [email for email, item in _pending.items() if item["expires"] <= now]:
                 del _pending[email]
+            for key in [key for key, attempts in _rate_limits.items()
+                        if not any(monotonic_now - at < 3600 for at in attempts)]:
+                del _rate_limits[key]
 
 
 threading.Thread(target=_expire_pending_codes, name="otp-expiry", daemon=True).start()

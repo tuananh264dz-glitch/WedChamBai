@@ -41,13 +41,13 @@ from app.schemas import (JudgeResultInput, LoginRequest, ProblemCreate, ProblemR
                          TestcaseCreate, TestcaseUpdate, TestcaseOrder, GenerationSolutionInput,
                          GeneratorInput, GenerationRunInput, ApplyGenerationInput, GenerationJobResult,
                          JobProgressInput, ProfileUpdate, PasswordUpdate, BackgroundUpdate, UserCreate,
-                         GroupCreate, GroupUpdate, GroupMemberAdd)
+                         GroupCreate, GroupUpdate, GroupMemberAdd, JobFailureInput)
 from app.security import require_judge, require_user
 from app.auth_service import (google_user, is_admin, password_hash,
                               password_matches, set_session, start_email_verification,
                               confirm_email_verification, create_account,
                               limit_registration_ip, check_rate_limit, record_rate_limit,
-                              clear_rate_limit)
+                              clear_rate_limit, consume_rate_limit)
 from app.schemas import AccountRegistrationRequest, GoogleLogin, EmailVerificationCode
 from app.storage import get_object, put_object
 
@@ -57,6 +57,7 @@ MAX_PROFILE_IMAGE_BYTES = 2 * 1024 * 1024
 MAX_QUEUED_SUBMISSIONS_PER_USER = 5
 MAX_FAILED_LOGINS_PER_IP = 30
 MAX_FAILED_LOGINS_PER_ACCOUNT = 10
+MAX_JOB_ATTEMPTS = 3
 
 settings = get_settings()
 app = FastAPI(title="Online Judge API", version="0.1.0")
@@ -639,19 +640,25 @@ def register(data: AccountRegistrationRequest, request: Request, db: Session = D
 
 
 @app.post("/api/auth/verify-email")
-def request_email_verification(user: User = Depends(current_user)):
+def request_email_verification(request: Request, user: User = Depends(current_user)):
     if not user.email:
         raise HTTPException(status_code=422, detail="Hãy thêm email trong hồ sơ trước.")
     if user.email_verified_at:
         return {"message": "Email đã được xác thực."}
+    client_ip = request.headers.get("x-real-ip") or (request.client.host if request.client else "unknown")
+    consume_rate_limit(f"otp:send:ip:{client_ip}", 20, 3600,
+                       "Yêu cầu gửi OTP từ địa chỉ này quá nhiều. Hãy thử lại sau một giờ.")
     delivered = start_email_verification(user.email, user)
     return {"message": "Mã xác nhận đã được gửi. Mã có hiệu lực trong 5 phút.",
             "delivery": "email" if delivered else "development"}
 
 
 @app.post("/api/auth/verify-email/confirm")
-def verify_existing_email(data: EmailVerificationCode, response: Response,
+def verify_existing_email(data: EmailVerificationCode, response: Response, request: Request,
                           db: Session = Depends(get_db), user: User = Depends(current_user)):
+    client_ip = request.headers.get("x-real-ip") or (request.client.host if request.client else "unknown")
+    consume_rate_limit(f"otp:confirm:ip:{client_ip}", 50, 3600,
+                       "Yêu cầu xác nhận OTP từ địa chỉ này quá nhiều. Hãy thử lại sau một giờ.")
     verified_user = confirm_email_verification(data.email, data.code, user, db)
     set_session(response, verified_user)
     return {"email": verified_user.email, "is_admin": is_admin(verified_user)}
@@ -1882,18 +1889,43 @@ def require_judge_header(authorization: str | None = Header(default=None)):
     require_judge(authorization)
 
 
+def close_failed_job(db: Session, job: Job, message: str = "Judge worker failed after 3 attempts.") -> None:
+    job.status, job.locked_at = "FAILED", None
+    if job.job_type == "generate":
+        run = db.get(GenerationRun, job.generation_run_id) if job.generation_run_id else None
+        if run:
+            run.status, run.error, run.tests_json = "FAILED", message[:2000], "[]"
+        return
+    submission = db.get(Submission, job.submission_id) if job.submission_id else None
+    if submission:
+        submission.verdict, submission.score = "SE", 0
+        submission.progress_phase = "DONE"
+        record_daily_submission(db, submission, "SE", 0)
+        refresh_problem_point_gains(db, submission.problem_id)
+
+
 @app.post("/api/internal/jobs/claim")
 def claim_job(db: Session = Depends(get_db), _judge=Depends(require_judge_header)):
     now = datetime.now(timezone.utc)
     # BEGIN IMMEDIATE serializes claims so two workers cannot lease the same job.
     if db.bind.dialect.name == "sqlite":
         db.connection().exec_driver_sql("BEGIN IMMEDIATE")
-    job = db.scalar(select(Job).where(or_(Job.status == "QUEUED", (Job.status == "RUNNING") & (Job.locked_at < now - timedelta(minutes=5))))
+    stale_before = now - timedelta(minutes=5)
+    exhausted = db.scalar(select(Job).where(Job.attempts >= MAX_JOB_ATTEMPTS,
+        or_(Job.status == "QUEUED", (Job.status == "RUNNING") & (Job.locked_at < stale_before)))
+        .order_by(Job.id).limit(1))
+    if exhausted:
+        close_failed_job(db, exhausted)
+        db.commit()
+        return {"job": None}
+    job = db.scalar(select(Job).where(Job.attempts < MAX_JOB_ATTEMPTS,
+                    or_(Job.status == "QUEUED", (Job.status == "RUNNING") & (Job.locked_at < stale_before)))
                     .order_by(Job.id).limit(1))
     if not job:
         db.commit()
         return {"job": None}
     job.status, job.locked_at = "RUNNING", now
+    job.attempts += 1
     if job.job_type == "generate":
         run = db.get(GenerationRun, job.generation_run_id)
         if not run:
@@ -1958,6 +1990,22 @@ def report_generation_result(job_id: int, data: GenerationJobResult,
     job.status = "DONE"
     db.commit()
     return {"job_id": job.id, "run_id": run.id, "status": run.status}
+
+
+@app.post("/api/internal/jobs/{job_id}/failure")
+def report_job_failure(job_id: int, data: JobFailureInput, db: Session = Depends(get_db),
+                       _judge=Depends(require_judge_header)):
+    job = db.get(Job, job_id)
+    if not job or job.status != "RUNNING":
+        raise HTTPException(status_code=404, detail="Running job not found")
+    if job.attempts >= MAX_JOB_ATTEMPTS:
+        close_failed_job(db, job, data.error or "Judge worker failed after 3 attempts.")
+        status = "FAILED"
+    else:
+        job.status, job.locked_at = "QUEUED", None
+        status = "RETRYING"
+    db.commit()
+    return {"job_id": job.id, "attempts": job.attempts, "status": status}
 
 
 @app.get("/api/internal/testcases/{digest}")

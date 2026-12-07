@@ -14,7 +14,7 @@ import type { SubmissionDetail } from "../lib/types";
 import "./SubmissionDetailPage.css";
 
 const languageNames: Record<string, string> = { cpp17: "C++17", python3: "Python 3", java: "Java" };
-const terminal = new Set(["AC", "WA", "TLE", "MLE", "RE", "CE"]);
+const terminal = new Set(["AC", "WA", "TLE", "MLE", "RE", "CE", "SE"]);
 const progressText: Record<string, string> = { QUEUED: "Đang chờ", COMPILING: "Đang biên dịch", TESTING: "Đang chạy test" };
 
 export default function SubmissionDetailPage() {
