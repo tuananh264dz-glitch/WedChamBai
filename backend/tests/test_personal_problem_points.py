@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 from app.database import Base
-from app.main import profile_payload
+from app.main import profile_payload, read_leaderboard
 from app.models import Problem, Submission, User
 
 
@@ -44,6 +44,38 @@ class PersonalProblemPointsTests(unittest.TestCase):
 
                 self.assertEqual(profile["total_points"], 100)
                 self.assertEqual(profile["rank"], 1)
+        finally:
+            Base.metadata.drop_all(engine)
+            engine.dispose()
+
+    def test_leaderboard_points_remain_separate_for_each_user(self):
+        engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+        Base.metadata.create_all(engine)
+        try:
+            with Session(engine) as db:
+                owner = User(username="owner")
+                first = User(username="first")
+                second = User(username="second")
+                db.add_all([owner, first, second])
+                db.flush()
+                problem = Problem(slug="p", title="Problem", owner_id=owner.id,
+                                  visibility="public", total_points=100)
+                db.add(problem)
+                db.flush()
+                db.add_all([
+                    Submission(problem_id=problem.id, user_id=first.id, language="cpp17",
+                               verdict="AC", score=100),
+                    Submission(problem_id=problem.id, user_id=second.id, language="python3",
+                               verdict="AC", score=100),
+                ])
+                db.commit()
+
+                rows = read_leaderboard(db, first)
+
+                scores = {row["username"]: (row["points"], row["solved"]) for row in rows}
+                self.assertEqual(scores["first"], (100, 1))
+                self.assertEqual(scores["second"], (100, 1))
+                self.assertEqual(scores["owner"], (0, 0))
         finally:
             Base.metadata.drop_all(engine)
             engine.dispose()
