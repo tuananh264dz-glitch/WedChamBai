@@ -46,13 +46,17 @@ from app.security import require_judge, require_user
 from app.auth_service import (google_user, is_admin, password_hash,
                               password_matches, set_session, start_email_verification,
                               confirm_email_verification, create_account,
-                              limit_registration_ip)
+                              limit_registration_ip, check_rate_limit, record_rate_limit,
+                              clear_rate_limit)
 from app.schemas import AccountRegistrationRequest, GoogleLogin, EmailVerificationCode
 from app.storage import get_object, put_object
 
 MAX_TESTCASE_BYTES = 20 * 1024 * 1024
 TESTCASE_PREVIEW_BYTES = 100 * 1024
 MAX_PROFILE_IMAGE_BYTES = 2 * 1024 * 1024
+MAX_QUEUED_SUBMISSIONS_PER_USER = 5
+MAX_FAILED_LOGINS_PER_IP = 30
+MAX_FAILED_LOGINS_PER_ACCOUNT = 10
 
 settings = get_settings()
 app = FastAPI(title="Online Judge API", version="0.1.0")
@@ -579,18 +583,32 @@ def download_backup(_owner=Depends(require_admin)):
 
 
 @app.post("/api/auth/login")
-def login(data: LoginRequest, response: Response, db: Session = Depends(get_db)):
+def login(data: LoginRequest, response: Response, request: Request, db: Session = Depends(get_db)):
     identifier = (data.identifier or data.username or "").strip().lower()
+    client_ip = request.headers.get("x-real-ip") or (request.client.host if request.client else "unknown")
+    ip_key, account_key = f"login:ip:{client_ip}", f"login:account:{identifier}"
+    check_rate_limit(ip_key, MAX_FAILED_LOGINS_PER_IP, 60, "Quá nhiều lần đăng nhập sai. Hãy thử lại sau một phút.")
+    check_rate_limit(account_key, MAX_FAILED_LOGINS_PER_ACCOUNT, 60,
+                     "Tài khoản đăng nhập sai quá nhiều lần. Hãy thử lại sau một phút.")
     user = db.scalar(select(User).where(func.lower(User.username) == identifier))
     if not user and "@" in identifier:
         user = db.scalar(select(User).where(func.lower(User.email) == identifier))
     if not user:
+        record_rate_limit(ip_key, MAX_FAILED_LOGINS_PER_IP, 60,
+                          "Quá nhiều lần đăng nhập sai. Hãy thử lại sau một phút.")
+        record_rate_limit(account_key, MAX_FAILED_LOGINS_PER_ACCOUNT, 60,
+                          "Tài khoản đăng nhập sai quá nhiều lần. Hãy thử lại sau một phút.")
         raise HTTPException(status_code=401, detail="Tên đăng nhập hoặc mật khẩu không chính xác.")
     stored_hash = user.password_hash
     valid = password_matches(data.password, stored_hash) if stored_hash else (
         user.username == "owner" and bool(settings.admin_password) and hmac.compare_digest(data.password, settings.admin_password))
     if not valid:
+        record_rate_limit(ip_key, MAX_FAILED_LOGINS_PER_IP, 60,
+                          "Quá nhiều lần đăng nhập sai. Hãy thử lại sau một phút.")
+        record_rate_limit(account_key, MAX_FAILED_LOGINS_PER_ACCOUNT, 60,
+                          "Tài khoản đăng nhập sai quá nhiều lần. Hãy thử lại sau một phút.")
         raise HTTPException(status_code=401, detail="Tên đăng nhập hoặc mật khẩu không chính xác.")
+    clear_rate_limit(account_key)
     set_session(response, user)
     return {"username": user.username, "display_name": user.display_name or user.username,
             "must_change_password": user.must_change_password}
@@ -1763,6 +1781,11 @@ def create_submission(data: SubmissionCreate, db: Session = Depends(get_db), use
         raise HTTPException(status_code=409, detail="Problem has no testcases")
     if db.bind.dialect.name == "sqlite":
         db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+    queued_count = db.scalar(select(func.count(Job.id)).join(
+        Submission, Job.submission_id == Submission.id).where(
+            Submission.user_id == user.id, Job.status == "QUEUED")) or 0
+    if queued_count >= MAX_QUEUED_SUBMISSIONS_PER_USER:
+        raise HTTPException(status_code=429, detail="Bạn có quá nhiều bài đang chờ chấm. Hãy đợi một bài hoàn tất.")
     next_attempt = (db.scalar(select(func.count(Submission.id)).where(
         Submission.problem_id == problem.id, Submission.user_id == user.id)) or 0) + 1
     submission = Submission(problem_id=problem.id, user_id=user.id, attempt_no=next_attempt,

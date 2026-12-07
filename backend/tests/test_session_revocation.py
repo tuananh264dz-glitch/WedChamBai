@@ -21,7 +21,7 @@ from sqlalchemy.pool import StaticPool
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 
-from app import main
+from app import auth_service, main
 from app.auth_service import password_hash
 from app.config import get_settings
 from app.database import Base, get_db
@@ -32,6 +32,8 @@ from app.security import require_user
 
 class SessionRevocationTests(unittest.TestCase):
     def setUp(self):
+        with auth_service._lock:
+            auth_service._rate_limits.clear()
         self.engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
         Base.metadata.create_all(self.engine)
         self.sessions = sessionmaker(bind=self.engine, autoflush=False, expire_on_commit=False)
@@ -59,7 +61,8 @@ class SessionRevocationTests(unittest.TestCase):
 
     def login(self, password):
         response = Response()
-        main.login(LoginRequest(identifier="alice", password=password), response, self.db)
+        main.login(LoginRequest(identifier="alice", password=password), response,
+                   self.request_for(""), self.db)
         return self.token_from_response(response)
 
     @staticmethod

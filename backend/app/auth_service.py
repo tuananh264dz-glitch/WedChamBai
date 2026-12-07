@@ -21,6 +21,7 @@ logger = logging.getLogger("pandacode.auth")
 _lock = threading.Lock()
 _pending: dict[str, dict] = {}
 _registration_attempts: dict[str, list[float]] = {}
+_rate_limits: dict[str, list[float]] = {}
 
 
 def _expire_pending_codes() -> None:
@@ -62,6 +63,42 @@ def limit_registration_ip(client_ip: str) -> None:
             raise HTTPException(status_code=429, detail="Bạn đăng ký quá nhanh. Hãy thử lại sau một phút.")
         recent.append(now)
         _registration_attempts[client_ip] = recent
+
+
+def check_rate_limit(key: str, limit: int, window_seconds: int, message: str) -> None:
+    now = time.monotonic()
+    with _lock:
+        recent = [at for at in _rate_limits.get(key, []) if now - at < window_seconds]
+        _rate_limits[key] = recent
+        if len(recent) >= limit:
+            raise HTTPException(status_code=429, detail=message)
+
+
+def record_rate_limit(key: str, limit: int, window_seconds: int, message: str) -> None:
+    now = time.monotonic()
+    with _lock:
+        recent = [at for at in _rate_limits.get(key, []) if now - at < window_seconds]
+        if len(recent) >= limit:
+            _rate_limits[key] = recent
+            raise HTTPException(status_code=429, detail=message)
+        recent.append(now)
+        _rate_limits[key] = recent
+
+
+def consume_rate_limit(key: str, limit: int, window_seconds: int, message: str) -> None:
+    now = time.monotonic()
+    with _lock:
+        recent = [at for at in _rate_limits.get(key, []) if now - at < window_seconds]
+        if len(recent) >= limit:
+            _rate_limits[key] = recent
+            raise HTTPException(status_code=429, detail=message)
+        recent.append(now)
+        _rate_limits[key] = recent
+
+
+def clear_rate_limit(key: str) -> None:
+    with _lock:
+        _rate_limits.pop(key, None)
 
 
 def _code_digest(email: str, code: str) -> str:
@@ -108,6 +145,8 @@ def start_email_verification(email: str, user: User) -> bool:
     if email != user.email.strip().lower():
         raise HTTPException(status_code=422, detail="Email cần xác thực phải trùng với email trên hồ sơ.")
     now = datetime.now(timezone.utc)
+    consume_rate_limit(f"otp:send:user:{user.id}", 5, 3600,
+                       "Bạn đã yêu cầu quá nhiều mã xác nhận. Hãy thử lại sau một giờ.")
     with _lock:
         for key in [key for key, item in _pending.items() if item["expires"] <= now]:
             del _pending[key]
@@ -130,6 +169,8 @@ def start_email_verification(email: str, user: User) -> bool:
 def confirm_email_verification(email: str, code: str, user: User, db: Session) -> User:
     email = email.strip().lower()
     now = datetime.now(timezone.utc)
+    consume_rate_limit(f"otp:confirm:user:{user.id}", 10, 3600,
+                       "Bạn đã nhập mã quá nhiều lần. Hãy thử lại sau một giờ.")
     with _lock:
         pending = _pending.get(email)
         if not pending or pending.get("intent") != "verify" or pending.get("user_id") != user.id:
