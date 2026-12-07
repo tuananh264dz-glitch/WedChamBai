@@ -7,6 +7,7 @@ import CodeEditor, { starterCode } from "../components/CodeEditor";
 import { downloadProblemZip, getProblem, getSubmissions, submitCode } from "../lib/api";
 import type { Language, Problem, Submission } from "../lib/types";
 import { useAuth } from "../lib/auth";
+import { canExportProblemZip } from "../lib/submissionStatus";
 import "./ProblemDetailPage.css";
 
 const languageNames: Record<Language, string> = { cpp17: "C++17", python3: "Python 3", java: "Java" };
@@ -64,7 +65,7 @@ export default function ProblemDetailPage() {
     <div className="detail-heading">
       <div><h1>{problem.title}</h1><div className="detail-tags"><span className="locked-tag">🔒 DSA</span>{problem.tags.map(tag => <span className="tag-pill" key={tag}>{tag}</span>)}</div></div>
       <div className="problem-export-actions">
-        <button className="secondary-button" onClick={exportZip} disabled={exporting}><Download size={16} /> {exporting ? "Đang xuất..." : "Xuất bài ZIP"}</button>
+        {canExportProblemZip(user?.is_admin) && <button className="secondary-button" onClick={exportZip} disabled={exporting}><Download size={16} /> {exporting ? "Đang xuất..." : "Xuất bài ZIP"}</button>}
         <button className="pdf-link" onClick={() => window.print()}><FileText size={19} /> Xuất đề ra PDF</button>
       </div>
     </div>
