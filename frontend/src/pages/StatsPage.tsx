@@ -4,12 +4,19 @@ import PageHeading from "../components/PageHeading";
 import Loading from "../components/Loading";
 import VerdictBadge from "../components/VerdictBadge";
 import { getSubmissions } from "../lib/api";
+import { useAuth } from "../lib/auth";
+import { loadOwnSubmissions } from "../lib/personalSubmissions";
 import type { Submission } from "../lib/types";
 
 export default function StatsPage() {
+  const { user } = useAuth();
   const [submissions, setSubmissions] = useState<Submission[]>([]);
   const [loading, setLoading] = useState(true);
-  useEffect(() => { getSubmissions().then(setSubmissions).finally(() => setLoading(false)); }, []);
+  useEffect(() => {
+    if (!user) { setLoading(false); return; }
+    loadOwnSubmissions(user.username, getSubmissions)
+      .then(setSubmissions).finally(() => setLoading(false));
+  }, [user]);
   const solved = new Set(submissions.filter(s => s.verdict === "AC").map(s => s.problem_slug));
   const accepted = submissions.filter(s => s.verdict === "AC").length;
   const rate = submissions.length ? Math.round(accepted * 100 / submissions.length) : 0;
