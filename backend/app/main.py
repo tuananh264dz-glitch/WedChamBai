@@ -25,6 +25,7 @@ from fastapi.responses import FileResponse, Response
 import pymupdf
 from PIL import Image, ImageOps, UnidentifiedImageError
 from starlette.background import BackgroundTask
+from starlette.concurrency import run_in_threadpool
 from sqlalchemy import case, func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -146,12 +147,7 @@ def image_storage_dir(kind: str) -> Path:
     return path
 
 
-async def normalized_webp(file: UploadFile, *, max_width: int, quality: int) -> bytes:
-    content = await file.read(MAX_PROFILE_IMAGE_BYTES + 1)
-    if not content:
-        raise HTTPException(status_code=400, detail="File ảnh đang trống.")
-    if len(content) > MAX_PROFILE_IMAGE_BYTES:
-        raise HTTPException(status_code=413, detail="Ảnh tải lên tối đa 2 MB.")
+def _convert_image(content: bytes, max_width: int, quality: int) -> bytes:
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
@@ -169,6 +165,15 @@ async def normalized_webp(file: UploadFile, *, max_width: int, quality: int) -> 
     except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError,
             Image.DecompressionBombWarning) as exc:
         raise HTTPException(status_code=415, detail="Không đọc được ảnh. Hãy chọn file ảnh PNG, JPEG, WebP hoặc định dạng raster hợp lệ.") from exc
+
+
+async def normalized_webp(file: UploadFile, *, max_width: int, quality: int) -> bytes:
+    content = await file.read(MAX_PROFILE_IMAGE_BYTES + 1)
+    if not content:
+        raise HTTPException(status_code=400, detail="File ảnh đang trống.")
+    if len(content) > MAX_PROFILE_IMAGE_BYTES:
+        raise HTTPException(status_code=413, detail="Ảnh tải lên tối đa 2 MB.")
+    return await run_in_threadpool(_convert_image, content, max_width, quality)
 
 
 def save_image_asset(kind: str, content: bytes) -> str:
@@ -893,7 +898,7 @@ async def read_pdf_upload(file: UploadFile) -> tuple[bytes, pymupdf.Document]:
     if not content.startswith(b"%PDF-"):
         raise HTTPException(status_code=400, detail="File tải lên không phải PDF hợp lệ")
     try:
-        document = pymupdf.open(stream=content, filetype="pdf")
+        document = await run_in_threadpool(pymupdf.open, stream=content, filetype="pdf")
     except Exception as exc:
         raise HTTPException(status_code=400, detail="Không đọc được PDF (có thể file bị lỗi hoặc đặt mật khẩu)") from exc
     if document.page_count < 1:
@@ -908,11 +913,16 @@ async def read_pdf_upload(file: UploadFile) -> tuple[bytes, pymupdf.Document]:
     return content, document
 
 
+def extract_pdf_text(document: pymupdf.Document) -> str:
+    return "\n\n".join(f"--- Trang {i + 1} ---\n{page.get_text()}"
+                        for i, page in enumerate(document))
+
+
 @app.post("/api/import/pdf/extract", response_model=PdfTextResponse)
 async def extract_pdf(file: UploadFile = File(...), _owner=Depends(require_admin)):
     _, document = await read_pdf_upload(file)
     try:
-        text_content = "\n\n".join(f"--- Trang {i + 1} ---\n{page.get_text()}" for i, page in enumerate(document))
+        text_content = await run_in_threadpool(extract_pdf_text, document)
         text_content = text_content[:180_000]
         return PdfTextResponse(
             filename=file.filename or "document.pdf", page_count=document.page_count,
