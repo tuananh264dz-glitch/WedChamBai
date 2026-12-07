@@ -126,6 +126,14 @@ def can_view(user: User, problem: Problem, db: Session) -> bool:
     return False
 
 
+def problem_visibility_filter(user: User):
+    if is_admin(user):
+        return True
+    group_ids = select(GroupMember.group_id).where(GroupMember.user_id == user.id)
+    return or_(Problem.visibility == "public", Problem.owner_id == user.id,
+               (Problem.visibility == "group") & Problem.group_id.in_(group_ids))
+
+
 def can_submit(user: User, problem: Problem, db: Session) -> bool:
     return can_view(user, problem, db)
 
@@ -1116,6 +1124,7 @@ def list_problems(q: str | None = None, cursor: int | None = Query(default=None,
         filters.append(Problem.difficulty.is_(None))
     elif difficulty:
         filters.append(Problem.difficulty == difficulty)
+    filters.append(problem_visibility_filter(user))
     if hide_solved:
         solved_ids = select(Submission.problem_id).where(
             Submission.user_id == user.id, Submission.verdict == "AC").distinct()
@@ -1137,12 +1146,10 @@ def list_problems(q: str | None = None, cursor: int | None = Query(default=None,
         .outerjoin(totals, totals.c.problem_id == Problem.id).where(*filters)
     if page is None and cursor is not None:
         query = query.where(Problem.id > cursor)
-    ordered_rows = db.execute(query.order_by(sort_column, Problem.id.asc())).all()
-    visible_rows = [row for row in ordered_rows if can_view(user, row[0], db)]
     if page is not None:
-        total = len(visible_rows)
+        total = db.scalar(select(func.count(Problem.id)).where(*filters)) or 0
         start = (page - 1) * limit
-        rows = visible_rows[start:start + limit]
+        rows = db.execute(query.order_by(sort_column, Problem.id.asc()).offset(start).limit(limit)).all()
         solved_ids = set(db.scalars(select(Submission.problem_id).where(
             Submission.user_id == user.id, Submission.verdict == "AC").distinct()).all())
         items = []
@@ -1155,7 +1162,8 @@ def list_problems(q: str | None = None, cursor: int | None = Query(default=None,
             item["ac_rate"] = round(float(accepted_count or 0) * 100 / int(attempt_count), 1) if attempt_count else 0
             items.append(item)
         return {"items": items, "total": total, "page": page, "page_size": limit}
-    return [problem_dict(problem, len(problem.testcases)) for problem, _, _ in visible_rows[:limit]]
+    rows = db.execute(query.order_by(sort_column, Problem.id.asc()).limit(limit)).all()
+    return [problem_dict(problem, len(problem.testcases)) for problem, _, _ in rows]
 
 
 @app.post("/api/problems", response_model=ProblemResponse, status_code=201)
@@ -1813,6 +1821,7 @@ def list_submissions(cursor: int | None = Query(default=None, ge=0), limit: int 
                      day: date | None = Query(default=None, alias="date"),
                      db: Session = Depends(get_db), user: User = Depends(current_user)):
     query = select(Submission).join(Problem).order_by(Submission.id.desc())
+    query = query.where(problem_visibility_filter(user))
     if cursor is not None:
         query = query.where(Submission.id < cursor)
     if problem_slug:
@@ -1827,8 +1836,7 @@ def list_submissions(cursor: int | None = Query(default=None, ge=0), limit: int 
         start = datetime.combine(day, datetime.min.time(), tzinfo=PROFILE_TZ).astimezone(timezone.utc)
         end = start + timedelta(days=1)
         query = query.where(Submission.created_at >= start, Submission.created_at < end)
-    rows = db.scalars(query).all()
-    visible = [s for s in rows if can_view(user, s.problem, db)]
+    rows = db.scalars(query.limit(limit)).all()
     return [{"id": s.id, "problem_slug": s.problem.slug, "problem_title": s.problem.title,
              "username": db.get(User, s.user_id).username if db.get(User, s.user_id) else "unknown",
              "attempt_no": s.attempt_no, "language": s.language, "verdict": s.verdict, "score": s.score,
@@ -1836,7 +1844,7 @@ def list_submissions(cursor: int | None = Query(default=None, ge=0), limit: int 
              "is_first_ac": s.is_first_ac,
              "total_points": s.problem.total_points,
              "time_ms": s.time_ms, "memory_kb": s.memory_kb, "created_at": s.created_at}
-            for s in visible[:limit]]
+            for s in rows]
 
 
 @app.get("/api/submissions/{submission_id}")
