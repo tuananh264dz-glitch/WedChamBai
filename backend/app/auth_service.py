@@ -112,12 +112,13 @@ def _code_digest(email: str, code: str) -> str:
 
 def _send_code(email: str, code: str) -> bool:
     cfg = get_settings()
-    if not cfg.smtp_host or not cfg.smtp_from or (cfg.smtp_user and not cfg.smtp_password):
+    from_address = cfg.smtp_from.strip() or cfg.smtp_user.strip()
+    if not cfg.smtp_host or not from_address or (cfg.smtp_user and not cfg.smtp_password):
         logger.warning("PandaCode development verification code for %s: %s", email, code)
         return False
     message = EmailMessage()
     message["Subject"] = "Mã xác nhận PandaCode"
-    message["From"] = cfg.smtp_from
+    message["From"] = from_address
     message["To"] = email
     message.set_content(f"Mã xác nhận PandaCode của bạn là {code}. Mã có hiệu lực trong 5 phút.")
     with smtplib.SMTP(cfg.smtp_host, cfg.smtp_port, timeout=15) as smtp:
