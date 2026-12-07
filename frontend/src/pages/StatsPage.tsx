@@ -5,7 +5,7 @@ import Loading from "../components/Loading";
 import VerdictBadge from "../components/VerdictBadge";
 import { getSubmissions } from "../lib/api";
 import { useAuth } from "../lib/auth";
-import { loadOwnSubmissions } from "../lib/personalSubmissions";
+import { loadOwnSubmissions, sumBestAcceptedPoints } from "../lib/personalSubmissions";
 import type { Submission } from "../lib/types";
 
 export default function StatsPage() {
@@ -26,7 +26,7 @@ export default function StatsPage() {
   if (loading) return <Loading />;
   return <>
     <PageHeading title="Thống kê cá nhân" subtitle="Tiến độ luyện tập và kết quả chấm của bạn." />
-    <div className="stat-cards"><Stat icon={<CheckCircle2 />} label="Bài đã AC" value={String(solved.size)} /><Stat icon={<Activity />} label="Lần nộp" value={String(submissions.length)} /><Stat icon={<Target />} label="Tỉ lệ AC" value={`${rate}%`} /><Stat icon={<Trophy />} label="Tổng điểm" value={submissions.filter(s => s.is_first_ac).reduce((v, s) => v + s.score, 0).toFixed(2)} /></div>
+    <div className="stat-cards"><Stat icon={<CheckCircle2 />} label="Bài đã AC" value={String(solved.size)} /><Stat icon={<Activity />} label="Lần nộp" value={String(submissions.length)} /><Stat icon={<Target />} label="Tỉ lệ AC" value={`${rate}%`} /><Stat icon={<Trophy />} label="Tổng điểm" value={sumBestAcceptedPoints(submissions).toFixed(2)} /></div>
     <div className="stats-panels">
       <section className="panel"><h2><Activity size={18} /> Kết quả chấm</h2><div className="verdict-breakdown">{["AC", "WA", "TLE", "MLE", "OLE", "RE", "CE", "SE", "RUNNING", "QUEUED"].map(v => <div key={v}><VerdictBadge verdict={v} /><div className="bar-track"><i style={{ width: `${Math.max(verdicts[v] ? 6 : 0, (verdicts[v] ?? 0) / Math.max(1, submissions.length) * 100)}%` }} /></div><b>{verdicts[v] ?? 0}</b></div>)}</div></section>
       <section className="panel"><h2><Code2 size={18} /> Ngôn ngữ đã dùng</h2><div className="language-breakdown">{Object.entries(languages).map(([lang, count]) => <div key={lang}><span>{lang === "cpp17" ? "C++17" : lang === "python3" ? "Python 3" : lang}</span><b>{count} bài nộp</b></div>)}{submissions.length === 0 && <p className="muted">Chưa có bài nộp.</p>}</div></section>
