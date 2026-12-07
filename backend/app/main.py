@@ -91,9 +91,13 @@ def get_current_user(db: Session, username: str) -> User:
     return user
 
 
-def current_user(request: Request, db: Session = Depends(get_db), username: str = Depends(require_user)) -> User:
+def current_user(request: Request, db: Session = Depends(get_db),
+                 token: tuple[str, int] = Depends(require_user)) -> User:
+    username, token_version = token
     user = get_current_user(db, username)
-    if user.must_change_password and request.url.path not in {"/api/auth/me", "/api/settings/password"}:
+    if user.token_version != token_version:
+        raise HTTPException(status_code=401, detail="Phiên đăng nhập đã bị thu hồi. Hãy đăng nhập lại.")
+    if user.must_change_password and request.url.path not in {"/api/auth/me", "/api/auth/logout", "/api/settings/password"}:
         raise HTTPException(status_code=403, detail="Bạn phải đổi mật khẩu tạm trước khi tiếp tục.")
     return user
 
@@ -389,7 +393,8 @@ def update_profile(data: ProfileUpdate, db: Session = Depends(get_db), user: Use
 
 
 @app.patch("/api/settings/password")
-def update_password(data: PasswordUpdate, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def update_password(data: PasswordUpdate, response: Response, db: Session = Depends(get_db),
+                    user: User = Depends(current_user)):
     valid = (password_matches(data.current_password, user.password_hash) if user.password_hash else
              (user.role == "owner" and hmac.compare_digest(data.current_password, settings.admin_password)))
     if not valid:
@@ -398,9 +403,11 @@ def update_password(data: PasswordUpdate, db: Session = Depends(get_db), user: U
         raise HTTPException(status_code=422, detail="Mật khẩu mới phải khác mật khẩu hiện tại.")
     user.password_hash = password_hash(data.new_password)
     user.must_change_password = False
+    user.token_version += 1
     if user.role == "owner":
         write_setting(db, "owner_password_hash", user.password_hash)
     db.commit()
+    set_session(response, user)
     return {"message": "Đã đổi mật khẩu."}
 
 
@@ -599,7 +606,9 @@ def auth_me(user: User = Depends(current_user)):
 
 
 @app.post("/api/auth/logout", status_code=204)
-def auth_logout(response: Response):
+def auth_logout(response: Response, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    user.token_version += 1
+    db.commit()
     response.delete_cookie("pandacode_session", path="/", httponly=True, samesite="lax")
 
 

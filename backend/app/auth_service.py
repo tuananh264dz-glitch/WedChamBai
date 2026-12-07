@@ -192,7 +192,7 @@ def google_user(credential: str, db: Session) -> User:
 
 def set_session(response, user: User) -> None:
     cfg = get_settings()
-    response.set_cookie("pandacode_session", create_access_token(user.username), max_age=7*24*3600,
+    response.set_cookie("pandacode_session", create_access_token(user.username, user.token_version), max_age=7*24*3600,
         httponly=True, secure=cfg.cookie_secure, samesite="lax", path="/")
 
 
