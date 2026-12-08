@@ -1,0 +1,23 @@
+.ranking-page { --edge:#d6e2db; --paper:#fff; --selected:#e5f6ea; --accent:#14673e; --muted:#56675c; background:var(--paper); color:#21392b; border:1px solid var(--edge); padding:clamp(12px, 3vw, 28px); border-radius:8px; min-width:0; }
+html[data-theme="dark"] .ranking-page { --edge:#415247; --paper:#16221b; --selected:#213e30; --accent:#9bdab4; --muted:#bcd0c3; color:#e4efe7; }
+.ranking-page :is(header,h1,footer,.ranking-tabs,.ranking-name) { display:flex; align-items:center; gap:10px; }
+.ranking-page header { justify-content:space-between; flex-wrap:wrap; }
+.ranking-page h1 { font-size:24px; margin:0; }
+.ranking-page :is(select,button) { font:inherit; color:inherit; background:var(--paper); border:1px solid var(--edge); border-radius:5px; padding:7px 12px; cursor:pointer; max-width:100%; }
+.ranking-tabs { flex-wrap:wrap; margin:18px 0 12px; }
+.ranking-page button[aria-pressed=true], .ranking-page .ranking-me td { background:var(--selected); color:var(--accent); }
+.ranking-page button[aria-pressed=true] { border-color:var(--accent); font-weight:600; }
+.ranking-page table { width:100%; border-collapse:collapse; text-align:left; font-variant-numeric:tabular-nums; }
+.ranking-page :is(th,td) { padding:10px 8px; border-bottom:1px solid var(--edge); }
+.ranking-page :is(th,td):first-child { width:15%; }
+.ranking-page :is(th,td):last-child { text-align:right; font-weight:600; }
+.ranking-page tfoot { border-top:2px solid var(--accent); }
+.ranking-name { overflow-wrap:anywhere; }
+.ranking-name :is(img,.ranking-initial) { width:34px; height:34px; flex:none; border-radius:50%; object-fit:cover; }
+.ranking-initial { display:grid; place-items:center; background:var(--selected); color:var(--accent); }
+.ranking-name small { display:block; color:var(--muted); }
+html[data-theme="dark"] .ranking-name b { color:inherit; filter:brightness(1.55) saturate(.7); }
+.ranking-page footer { justify-content:center; margin-top:16px; }
+.ranking-page footer button { display:flex; }
+.ranking-page button:disabled { opacity:.45; cursor:default; }
+@media(max-width:540px) { .ranking-page :is(th,td,button) { padding:7px 5px; font-size:13px; } .ranking-page .ranking-tabs,.ranking-name { gap:4px; } .ranking-page header label { min-width:0; } }

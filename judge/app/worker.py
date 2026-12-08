@@ -53,6 +53,10 @@ class Backend:
         response = self.client.post(f"/api/internal/jobs/{job_id}/progress", json=payload)
         response.raise_for_status()
 
+    def report_run(self, job_id: int, payload: dict):
+        response = self.client.post(f"/api/internal/jobs/{job_id}/run-result", json=payload)
+        response.raise_for_status()
+
     def report_generation(self, job_id: int, payload: dict):
         response = self.client.post(f"/api/internal/jobs/{job_id}/generation-result", json=payload)
         response.raise_for_status()
@@ -502,6 +506,43 @@ def run_generation_job(job: dict, docker_client, languages: dict) -> dict:
         return {"tests": [], "error": str(exc)[:2000] or "Không thể sinh testcase trong sandbox."}
 
 
+def run_custom(job: dict, docker_client, languages: dict) -> dict:
+    language = languages[job["language"]]
+    limit = 64 * 1024
+    with Sandbox(docker_client, language, 256) as sandbox:
+        sandbox.upload({language["source"]: job["code"].encode()})
+        started = time.monotonic()
+        exit_code, log_bytes = sandbox.compile()
+        if exit_code:
+            return {"attempt": job["attempt"], "verdict": "CE", "stderr": log_bytes.decode(errors="replace"),
+                    "time_ms": int((time.monotonic() - started) * 1000), "memory_kb": 0}
+        sandbox.upload({"case.in": job["input"].encode()})
+        command = [part.format(java_heap_mb=int(256 * 0.70)) for part in language["run"]]
+        started = time.monotonic()
+        result = sandbox.execute_test(command, 2, "/tmp/work/case.in", "/tmp/work/case.actual", "/tmp/work/case.err")
+        elapsed = int((time.monotonic() - started) * 1000)
+
+        def read(name, size):
+            try:
+                return read_container_file(sandbox.container, "/tmp/work/" + name, size)
+            except RuntimeError:
+                return b""
+
+        peak = read("run.memory", 100).strip()
+        memory = min(int(peak) // 1024, 2**31 - 1) if peak.isdigit() else 0
+        stdout = read("case.actual", limit)
+        stderr = read("case.err", limit - len(stdout))
+        code = result.exit_code
+        if code == 124:
+            verdict = "TLE"
+        elif memory > 256 * 1024 or (code in (137, 143) and memory >= 256 * 1024 * 0.9):
+            verdict = "MLE"
+        else:
+            verdict = "OK" if code == 0 else "RE"
+        return {"attempt": job["attempt"], "verdict": verdict, "time_ms": elapsed, "memory_kb": memory,
+                "stdout": stdout.decode(errors="replace"), "stderr": stderr.decode(errors="replace")}
+
+
 def load_languages() -> dict:
     with LANGUAGES_FILE.open("r", encoding="utf-8") as handle:
         return yaml.safe_load(handle)
@@ -524,6 +565,9 @@ def main():
             job_id = int(job["job_id"])
             log.info("Claimed %s job %s", job.get("job_type", "submission"), job_id)
             with Heartbeat(backend, job_id):
+                if job.get("job_type") == "run":
+                    backend.report_run(job_id, run_custom(job, docker_client, languages))
+                    continue
                 if job.get("job_type") == "generate":
                     result = ({"tests": [], "error": "Không lấy được dữ liệu generation run."}
                               if job.get("invalid") else run_generation_job(job, docker_client, languages))

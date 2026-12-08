@@ -1,0 +1,24 @@
+.ct-shell { --edge:#d4e1d8; --paper:#fff; --soft:#edf7ef; --accent:#116e43; background:var(--paper); border:1px solid var(--edge); border-radius:8px; padding:clamp(12px,3vw,28px); color:#203329; min-width:0; overflow-wrap:anywhere; }
+html[data-theme="dark"] .ct-shell { --edge:#43584c; --paper:#18261f; --soft:#223e2d; --accent:#9ae4b3; color:#ebf3ed; }
+.ct-heading,.ct-entry,.ct-actions,.ct-shell h1 { display:flex; flex-wrap:wrap; align-items:center; gap:10px; }
+.ct-heading,.ct-entry { justify-content:space-between; }
+.ct-entry { padding:15px 0; border-top:1px solid var(--edge); }
+.ct-entry p { margin:6px 0 0; font-size:14px; }
+.ct-shell h1 { margin:12px 0; }
+.ct-shell small { display:block; margin:12px 0; }
+.ct-shell strong,.ct-clock { color:var(--accent); }
+.ct-clock { font-size:18px; font-variant-numeric:tabular-nums; }
+.ct-actions { margin:10px 0; }
+.ct-actions button:not(.primary-button) { padding:8px 12px; font:inherit; color:inherit; background:var(--paper); border:1px solid var(--edge); border-radius:5px; cursor:pointer; }
+.ct-actions button:not(.primary-button):is([aria-pressed=true],:hover), .ct-ac { color:var(--accent); background:var(--soft); border-color:var(--accent); }
+.ct-shell button:disabled { opacity:.55; cursor:default; }
+.ct-scroll { overflow:auto; }
+.ct-scroll table { border-collapse:collapse; width:100%; }
+.ct-scroll :is(th,td) { border:1px solid var(--edge); padding:10px; text-align:center; white-space:nowrap; }
+.ct-scroll th { background:var(--soft); }
+.ct-form { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; min-width:0; border:0; padding:0; }
+.ct-form :is(input:not([type=checkbox]),select,textarea) { box-sizing:border-box; width:100%; display:block; margin-top:5px; padding:9px; background:var(--paper); border:1px solid var(--edge); color:inherit; border-radius:4px; }
+.ct-form .ct-actions input:not([type=checkbox]) { width:72px; margin:0; }
+.ct-form input[type=checkbox] { width:auto; }
+.ct-wide { grid-column:1/-1; }
+@media(max-width:700px) { .ct-form { grid-template-columns:minmax(0,1fr); } .ct-heading h1 { font-size:22px; } }

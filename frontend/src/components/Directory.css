@@ -1,0 +1,49 @@
+.directory .catalog-heading nav, .directory .catalog-heading nav > * { display:flex; align-items:center; }
+.directory .catalog-heading nav { margin-bottom:-1px; max-width:100%; overflow:auto; }
+.directory .catalog-heading nav > * { white-space:nowrap; gap:7px; padding:12px 15px; border:1px solid transparent; border-top-width:3px; color:inherit; background:transparent; font:inherit; cursor:pointer; }
+.directory nav [aria-pressed=true] { border-color:#10ad45 var(--edge) var(--panel); background:var(--panel); border-radius:4px 4px 0 0; }
+.directory nav > :hover { color:var(--link); }
+.directory-tools { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin:10px 0 7px; }
+.directory-tools input { width:225px; max-width:100%; padding:5px 8px; border:1px solid var(--edge); border-radius:4px; background:var(--panel); color:inherit; font:inherit; }
+.directory-tools .pagination span { display:contents; }
+.directory-tools .pagination span button { border-right:1px solid #888; }
+.directory-scroll { overflow:auto; border-radius:5px 5px 0 0; }
+.directory table { width:100%; border-collapse:collapse; font:inherit; }
+.directory :is(td,th) { text-align:center; border:1px solid var(--edge); padding:5px; vertical-align:middle; white-space:nowrap; }
+.directory th { background:var(--bar); color:white; border-color:#888; height:43px; font-size:16px; }
+.directory th button { border:0; background:none; color:inherit; cursor:pointer; font:inherit; display:inline-flex; align-items:center; gap:7px; padding:0; }
+.directory tbody tr { background:var(--row); }
+.directory tbody tr:nth-child(even) { background:var(--stripe); }
+.directory tbody tr:hover { background:color-mix(in srgb,var(--panel) 91%,#62b690); }
+.members td { height:52px; min-width:61px; }
+.members td:nth-child(3), .contest-list td:first-child { width:100%; white-space:normal; text-align:left; overflow-wrap:anywhere; padding-inline:16px; }
+.members td:nth-child(3) :is(a,small) { display:block; font-size:15px; font-weight:600; }
+.members small { color:#818181; }
+.member-rating { display:inline-flex; align-items:center; gap:4px; }
+.member-rating i { display:block; width:18px; height:18px; border-radius:50%; border:2px solid; background:linear-gradient(to top,currentColor 48%,transparent 48%); }
+html[data-theme=dark] .members :is(a,b,small) { filter:brightness(1.65) saturate(.72); }
+.contest-section { margin:18px 0 34px; }
+.contest-section h2 { font-size:21px; margin:0 0 14px; padding-bottom:5px; border-bottom:1px solid var(--edge); }
+.contest-section input[type=search] { height:35px; }
+.contest-list td:first-child { min-width:310px; height:106px; padding:12px 20px; line-height:23px; }
+.contest-list td:nth-child(2) { min-width:103px; }
+.contest-list td:last-child { min-width:clamp(125px,12vw,200px); }
+.contest-list a { color:var(--link); }
+.contest-list td:first-child a { font-size:18px; font-weight:500; }
+.contest-list td:first-child div { color:color-mix(in srgb,var(--ink) 62%,var(--panel)); }
+.contest-list td:first-child div:first-of-type { margin-top:6px; }
+.contest-list td b { display:inline-flex; align-items:center; gap:3px; padding:1px 5px; margin-left:7px; border-radius:2px; background:#ccc; color:#111; font-size:13px; }
+.contest-list td b.rated { background:#df4800; color:white; }
+.contest-list :is(a.contest-open,.primary-button) { display:inline-block; border:0; border-radius:4px; background:linear-gradient(#337fba,#205b90); color:white; padding:7px 10px; font-size:14px; }
+@media(max-width:950px) {
+  .directory .catalog-heading { flex-direction:column; align-items:flex-start; }
+  .directory .catalog-heading nav > * { padding:10px 8px; font-size:13px; }
+  .directory-tools .pagination button { min-width:26px; padding-inline:4px; }
+  .directory .members td:nth-child(3) { min-width:139px; }
+  .directory .members td { min-width:42px; padding:4px; }
+  .directory .members th { font-size:13px; }
+  .directory .contest-list td:first-child { min-width:170px; padding:8px; }
+  .directory .contest-list td:first-child a { font-size:15px; }
+  .directory .contest-list td:nth-child(2), .directory .contest-list td:last-child { min-width:0; white-space:normal; }
+  .directory .contest-list th { font-size:13px; white-space:normal; }
+}

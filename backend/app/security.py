@@ -60,5 +60,5 @@ def require_user(request: Request, credentials: HTTPAuthorizationCredentials | N
 
 def require_judge(authorization: str | None):
     expected = f"Bearer {get_settings().judge_secret}"
-    if not authorization or not hmac.compare_digest(authorization, expected):
+    if not authorization or not hmac.compare_digest(authorization.encode(), expected.encode()):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid judge secret")

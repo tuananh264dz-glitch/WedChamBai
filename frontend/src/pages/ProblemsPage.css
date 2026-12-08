@@ -1,0 +1,83 @@
+.site-root:has(.problem-catalog) { background: #f8f8f8; }
+.site-root .page-shell:has(.problem-catalog) {
+  width: min(1502px,100%); padding: 20px clamp(18px,4vw,75px) 42px;
+  background: white; border-inline: 1px solid #ccc;
+}
+.problem-catalog { --edge:#ccc; --ink:#151515; --bar:#231f20; --panel:#fff; --stripe:#f3f3f3; --row:#fbfbfb; --link:#1458db; color:var(--ink); font:14px/1.35 Arial, sans-serif; }
+.catalog-heading { display:flex; align-items:flex-end; justify-content:space-between; border-bottom:1px solid var(--edge); margin-bottom:11px; }
+.catalog-heading h1 { margin:0 0 6px; font-size:30px; font-weight:400; }
+.catalog-heading span { display:flex; align-items:center; gap:7px; padding:12px 15px; border:1px solid var(--edge); border-top:3px solid #13ae49; border-bottom:0; margin:0 2px -1px 0; background:var(--panel); border-radius:4px 4px 0 0; }
+.problem-catalog .problems-grid { grid-template-columns:minmax(0,3fr) minmax(280px,1fr); gap:23px; }
+.problem-catalog .problems-grid > section { min-width:0; }
+.problem-catalog .pagination-row { margin:0 0 6px; }
+.problem-catalog .pagination { border:1px solid #aaa; border-radius:4px; }
+.problem-catalog .pagination button { min-width:32px; height:30px; background:var(--bar); font-size:14px; }
+.problem-catalog .pagination button:last-child { border-right:0; }
+.problem-catalog .pagination button:is(.current,:hover:not(:disabled)) { background:#16ac47; }
+.problem-catalog .table-scroll { border-radius:5px 5px 0 0; }
+.problem-catalog .problem-table { width:100%; table-layout:fixed; min-width:780px; font-size:14px; }
+.problem-catalog .problem-table :is(td,th) { width:auto; min-width:0; border:1px solid var(--edge); vertical-align:middle; padding:2px 8px; text-align:center; line-height:17px; }
+.problem-catalog .problem-table :is(td,th):is(:nth-child(2),:nth-child(3),:nth-child(4)) { text-align:left; padding-inline:clamp(8px, .85vw, 16px); overflow-wrap:anywhere; }
+.problem-catalog .problem-table :is(td,th):nth-child(n+5) { padding-inline:2px; }
+.problem-catalog .problem-table th { background:var(--bar); color:#fff; font-weight:600; border-color:#797778; height:35px; font-size:16px; }
+.problem-catalog .sort-header { padding:0; }
+.problem-catalog .sort-header span { font-size:9px; margin:0; }
+.problem-catalog .problem-table td { height:38px; }
+.problem-catalog .problem-table tbody tr { background:var(--row); }
+.problem-catalog .problem-table tbody tr:nth-child(even) { background:var(--stripe); }
+.problem-catalog .problem-table tbody tr:hover { background:#e7f0fa; }
+.problem-catalog a:not(.primary-button) { color:var(--link); font-size:14px; }
+.problem-catalog .problem-title-cell small { display:block; color:#697477; }
+.problem-catalog .problem-table svg { vertical-align:middle; }
+.problem-catalog .solved-mark { width:13px; height:13px; background:#39b54a; }
+.problem-catalog .solved-mark svg { width:10px; stroke-width:4; }
+.catalog-side { margin-top:38px; display:grid; gap:23px; align-content:start; min-width:0; }
+.catalog-side .filter-card { background:var(--panel); border:1px solid var(--edge); border-radius:4px 4px 0 0; }
+.catalog-side .card-title { background:var(--bar); height:34px; font-size:19px; font-weight:400; padding:0 8px; margin:-1px -1px 0; border-radius:4px 4px 0 0; }
+.catalog-side .filter-content { padding:13px 8px 10px; }
+.catalog-side .search-line input, .catalog-side .field-label select { height:34px; font-size:14px; padding:5px 8px; font-style:normal; }
+.catalog-side .check-label { margin:3px 0; font-size:14px; gap:6px; }
+.catalog-side .check-label input { width:13px; height:13px; margin:0 1px 0 4px; }
+.catalog-side .field-label { margin:7px 0 3px; font-size:14px; }
+.catalog-side .field-label select { margin-top:2px; height:30px; }
+.catalog-side .range-labels { margin:0 7px; font-size:12px; }
+.catalog-side .range-labels span { padding:0 3px; border:1px solid var(--edge); border-radius:3px; }
+.catalog-range { position:relative; height:8px; margin:9px 9px 14px; border-radius:4px; box-shadow:inset 0 1px 3px #0003; }
+.catalog-range input { position:absolute; width:100%; height:8px; top:0; left:0; appearance:none; pointer-events:none; margin:0; background:none; }
+.catalog-range input::-webkit-slider-thumb { appearance:none; background:linear-gradient(#fff,#eee); border:1px solid #ccc; box-shadow:0 1px 3px #0002; width:15px; height:20px; border-radius:3px; pointer-events:auto; cursor:grab; }
+.catalog-range input::-moz-range-thumb { pointer-events:auto; cursor:grab; }
+.catalog-side .filter-buttons { border-top:1px solid var(--edge); margin-top:0; padding-top:8px; }
+.catalog-side .primary-button { font-size:14px; padding:5px 10px; min-height:28px; background:linear-gradient(#347db8,#1d5b94); }
+.featured-problems ul { margin:0; list-style:none; padding:16px 22px; }
+.featured-problems li + li { margin-top:8px; }
+.featured-problems p { margin:12px; }
+html[data-theme=dark] .site-root:has(.problem-catalog) { background:#101812; }
+html[data-theme=dark] .site-root .page-shell:has(.problem-catalog) { background:#16221b; border-color:#46554c; }
+html[data-theme=dark] .problem-catalog { --ink:#e0ece3; --bar:#211e1f; --edge:#45564b; --row:#19281f; --stripe:#203128; --panel:#16221b; --link:#96c5ff; }
+html[data-theme=dark] .problem-catalog .problem-table tbody tr:hover { background:#284533; }
+html[data-theme=dark] .problem-catalog .problem-title-cell small { color:#bbcabe; }
+@media(max-width:1250px) {
+  .site-root .page-shell:has(.problem-catalog) { padding-inline:16px; }
+  .problem-catalog .problems-grid { gap:15px; }
+}
+@media(max-width:1100px) {
+  .problem-catalog .problems-grid { grid-template-columns:minmax(0,1fr); }
+  .catalog-side { grid-row:1; margin-top:0; grid-template-columns:1fr 1fr; gap:14px; }
+}
+@media(max-width:760px) {
+  .site-root .page-shell:has(.problem-catalog) { padding:12px 10px 28px; }
+  .catalog-heading h1 { font-size:23px; }
+  .catalog-heading span { padding:8px; font-size:13px; }
+  .catalog-side { display:contents; }
+  .catalog-side .filter-card:first-child { grid-row:1; }
+  .problem-catalog .problem-table { min-width:0; }
+  .problem-catalog .problem-table colgroup { display:none; }
+  .problem-catalog .problem-table :is(td,th):is(:nth-child(4),:nth-child(5),:nth-child(6),:nth-child(8)) { display:none; }
+  .problem-catalog .problem-table :is(td,th):first-child { width:28px; padding:2px; }
+  .problem-catalog .problem-table :is(td,th):nth-child(2) { width:21%; padding:4px; }
+  .problem-catalog .problem-table :is(td,th):nth-child(7) { width:48px; display:table-cell; }
+  .problem-catalog .problem-table :is(td,th):nth-child(3) { padding:6px 4px; }
+  .problem-catalog .problem-table th { font-size:14px; }
+  .problem-catalog .mobile-meta { display:block; font-size:12px; }
+  .problem-catalog .pagination button { min-width:29px; }
+}

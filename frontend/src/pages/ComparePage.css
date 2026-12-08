@@ -1,0 +1,12 @@
+.compare-page { min-width: 0; --edge: #d6dfda; --head: #f4f8f5; --del: #ffe3e1; --add: #d9f7df; }
+.compare-scroll { overflow: auto; max-height: 75vh; border: 1px solid var(--edge); border-radius: 6px; }
+.compare-scroll table { width: 100%; min-width: 620px; table-layout: fixed; border-spacing: 0; border-collapse: separate; }
+.compare-scroll th { position: sticky; top: 0; padding: 12px; background: var(--head); text-align: left; border-bottom: 1px solid var(--edge); }
+.compare-scroll td { padding: 0; vertical-align: top; background: transparent; }
+.compare-scroll :is(td,th) + :is(td,th) { border-left: 1px solid var(--edge); }
+.compare-scroll td.left { background: var(--del); }
+.compare-scroll td.right { background: var(--add); }
+.compare-scroll td div { display: flex; font: 13px/1.6 monospace; }
+.compare-scroll td span { flex: 0 0 7ch; padding-right: 1ch; text-align: right; user-select: none; opacity: .7; }
+.compare-scroll code { font: inherit; color: inherit; white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; tab-size: 4; background: transparent; padding: 0; }
+html[data-theme="dark"] .compare-page { --head: #20332b; --edge: #43554c; --del: #59292f; --add: #17492e; color: #eaf2ec; }

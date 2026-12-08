@@ -4,18 +4,22 @@ import CodeMirror from "@uiw/react-codemirror";
 import { cpp } from "@codemirror/lang-cpp";
 import { java } from "@codemirror/lang-java";
 import { python } from "@codemirror/lang-python";
-import { ArrowLeft, Check, Copy, FileCode2 } from "lucide-react";
+import { Check, LoaderCircle } from "lucide-react";
 import Loading from "../components/Loading";
-import PandaMood from "../components/PandaMood";
+import "./ProblemsPage.css";
 import VerdictBadge from "../components/VerdictBadge";
-import { getSubmission, getSubmissionAttempts, type SubmissionAttempt } from "../lib/api";
+import { getProblemMe, getSubmission, getSubmissionAttempts, type SubmissionAttempt } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import type { SubmissionDetail } from "../lib/types";
 import { isTerminalVerdict } from "../lib/submissionStatus";
 import "./SubmissionDetailPage.css";
 
 const languageNames: Record<string, string> = { cpp17: "C++17", python3: "Python 3", java: "Java" };
-const progressText: Record<string, string> = { QUEUED: "Đang chờ", COMPILING: "Đang biên dịch", TESTING: "Đang chạy test" };
+const progressText: Record<string, string> = { QUEUED: "Đang chờ", COMPILING: "Đang biên dịch", TESTING: "Đang chấm test" };
+
+const seconds = (ms: number | null) => ms == null ? "—" : (ms / 1000).toFixed(3).replace(".", ",") + "s";
+const memory = (kb: number | null) => kb == null ? "—" : (kb / 1024).toFixed(2) + " MB";
+const points = (value: number) => value.toFixed(3).replace(".", ",");
 
 export default function SubmissionDetailPage() {
   const { user } = useAuth();
@@ -25,14 +29,20 @@ export default function SubmissionDetailPage() {
   const [attempts, setAttempts] = useState<SubmissionAttempt[]>([]);
   const [sourceError, setSourceError] = useState("");
   const [error, setError] = useState("");
-  const [tab, setTab] = useState<"result" | "source">(() => new URLSearchParams(window.location.search).get("code") === "true" ? "source" : "result");
+  const [solutionAccess, setSolutionAccess] = useState<{ username: string; slug: string; solved: boolean } | null>(null);
+  const source = searchParams.get("code") === "true";
+  const raw = searchParams.get("raw") === "true";
+  const [copyError, setCopyError] = useState(false);
   const [copied, setCopied] = useState(false);
-  const canViewCode = Boolean(user && submission && (user.is_admin || user.username === submission.username));
+  const hasSolvedProblem = Boolean(user && submission && solutionAccess?.username === user.username &&
+    solutionAccess.slug === submission.problem_slug && solutionAccess.solved);
+  const canViewCode = Boolean(user && submission && (user.is_admin || user.username === submission.username ||
+    (submission.verdict === "AC" && hasSolvedProblem)));
 
   useEffect(() => {
     let active = true;
     let timer = 0;
-    setSubmission(null); setError("");
+    setSubmission(null); setError(""); setCopied(false); setCopyError(false); setSourceError("");
     const refresh = async () => {
       try {
         const next = await getSubmission(Number(id), false);
@@ -47,89 +57,141 @@ export default function SubmissionDetailPage() {
     return () => { active = false; window.clearTimeout(timer); };
   }, [id]);
 
-  useEffect(() => { void getSubmissionAttempts(Number(id)).then(setAttempts).catch(() => setAttempts([])); }, [id, submission?.verdict]);
   useEffect(() => {
-    if (searchParams.get("code") === "true") setTab("source");
-  }, [searchParams]);
+    let active = true;
+    setAttempts([]);
+    void getSubmissionAttempts(Number(id)).then(rows => { if (active) setAttempts(rows); })
+      .catch(() => { if (active) setAttempts([]); });
+    return () => { active = false; };
+  }, [id, submission?.verdict]);
   useEffect(() => {
-    if (tab === "source" && submission && !canViewCode) setTab("result");
-  }, [tab, submission, canViewCode]);
+    let active = true;
+    if (!user || !submission || user.is_admin || user.username === submission.username) {
+      setSolutionAccess(null);
+      return () => { active = false; };
+    }
+    setSolutionAccess({ username: user.username, slug: submission.problem_slug, solved: false });
+    void getProblemMe(submission.problem_slug).then(me => {
+      if (active) setSolutionAccess({ username: user.username, slug: submission.problem_slug, solved: me.status === "accepted" });
+    }).catch(() => {
+      if (active) setSolutionAccess({ username: user.username, slug: submission.problem_slug, solved: false });
+    });
+    return () => { active = false; };
+  }, [user?.username, user?.is_admin, submission?.problem_slug, submission?.username]);
   useEffect(() => {
-    if (tab !== "source" || !canViewCode) return;
+    if (!source || !canViewCode || submission?.id !== Number(id)) return;
+    let active = true;
     setSourceError("");
-    void getSubmission(Number(id), true).then(value => setSubmission(previous => previous ? { ...previous, code: value.code } : value))
-      .catch(e => setSourceError(e instanceof Error ? e.message : "Không tải được mã nguồn."));
-  }, [id, tab, canViewCode]);
+    void getSubmission(Number(id), true).then(value => {
+      if (active) setSubmission(previous => previous?.id === value.id ? { ...previous, code: value.code ?? "" } : previous);
+    }).catch(e => {
+      if (active) setSourceError(e instanceof Error ? e.message : "Không tải được mã nguồn.");
+    });
+    return () => { active = false; };
+  }, [id, source, canViewCode, submission?.id]);
 
   if (error) return <div className="error-card">{error}</div>;
-  if (!submission) return <Loading label="Đang tải bài nộp..." />;
+  if (!submission || submission.id !== Number(id)) return <Loading label="Đang tải bài nộp..." />;
 
+  const previous = attempts[attempts.findIndex(item => item.id === submission.id) - 1];
   const pending = !isTerminalVerdict(submission.verdict);
   const resultCount = submission.results.length;
   const total = submission.total_tests || resultCount;
-  const progress = pending ? (total ? Math.min(100, resultCount / total * 100) : 4) : 100;
+  const progress = total ? Math.min(100, Math.max(resultCount, submission.current_test) / total * 100) : 0;
+  const hasTime = submission.results.some(r => r.time_ms != null);
   const sumTime = submission.results.reduce((sum, r) => sum + (r.time_ms ?? 0), 0);
-  const slowest = Math.max(0, ...submission.results.map(r => r.time_ms ?? 0));
-  const maxMemory = Math.max(0, ...submission.results.map(r => r.memory_kb ?? 0));
+  const slowest = submission.results.reduce((max, r) => Math.max(max, r.time_ms ?? 0), 0);
+  const maxMemory = submission.results.reduce((max, r) => Math.max(max, r.memory_kb ?? 0), 0);
   const compileLog = submission.verdict === "CE" ? submission.results.find(r => r.log)?.log : "";
-  const languageExtension = submission.language === "cpp17" ? cpp() : submission.language === "java" ? java() : python();
+
 
   async function copySource() {
     if (!submission?.code) return;
-    try { await navigator.clipboard.writeText(submission.code); setCopied(true); window.setTimeout(() => setCopied(false), 1500); }
-    catch { setError("Không truy cập được clipboard; hãy chọn và sao chép mã nguồn."); }
+    try { setCopyError(false); await navigator.clipboard.writeText(submission.code); setCopied(true); window.setTimeout(() => setCopied(false), 1500); }
+    catch { setCopyError(true); }
   }
 
-  async function openSource() {
-    setTab("source"); setSourceError("");
-  }
+  const showCode = source && canViewCode;
+  const contest = submission.contest_slug ? "?contest=" + encodeURIComponent(submission.contest_slug) : "";
+  const counts: Record<string, number> = {};
+  for (const result of submission.results) counts[result.verdict] = (counts[result.verdict] ?? 0) + 1;
 
-  return <>
+  return <div className="problem-catalog judge-view">
     <header className="submission-page-heading">
-      <div><h1>Bài nộp <Link to={`/problem/${submission.problem_slug}`}>{submission.problem_title ?? submission.problem_slug}</Link> của <Link to={`/user/${submission.username}`}>{submission.username}</Link></h1></div>
-      <div className="submission-meta"><span>{new Date(submission.created_at).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" })}</span><span>{languageNames[submission.language] ?? submission.language}</span></div>
+      <div><h1>Bài nộp <Link to={`/problem/${submission.problem_slug}${submission.contest_slug ? "?contest=" + encodeURIComponent(submission.contest_slug) : ""}`}>{submission.problem_title ?? submission.problem_slug}</Link> của <Link to={`/user/${submission.username}`}>{submission.username}</Link></h1></div>
+      <div className="submission-meta"><span>{new Date(submission.created_at).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" })}</span><span>{languageNames[submission.language] ?? submission.language}</span></div>
     </header>
-    {attempts.length > 1 && <nav className="submission-attempts" aria-label="Các lần làm">{attempts.map(attempt => <Link key={attempt.id} className={attempt.id === submission.id ? "current" : ""} to={`/submissions/${attempt.id}`}>Lần {attempt.attempt_no} · {attempt.id === submission.id ? submission.verdict : attempt.verdict}</Link>)}</nav>}
-
-    <nav className="submission-tabs" aria-label="Nội dung bài nộp">
-      <button className={tab === "result" ? "selected" : ""} onClick={() => setTab("result")}><Check size={15} /> Xem kết quả</button>
-      {canViewCode && <button className={tab === "source" ? "selected" : ""} onClick={() => void openSource()}><FileCode2 size={15} /> Xem mã nguồn thô</button>}
-      <Link className="secondary-button" to="/submissions"><ArrowLeft size={15} /> Danh sách bài nộp</Link>
+    <nav className="judge-actions" aria-label="Nội dung bài nộp">
+      {showCode ? <>
+        <Link to={`/submissions/${id}`}>Xem kết quả</Link>
+        <Link to={raw ? "?code=true" : "?code=true&raw=true"}>{raw ? "Xem mã nguồn có định dạng" : "Xem mã nguồn thô"}</Link>
+      </> : <>
+        {canViewCode && <Link to="?code=true">Xem code</Link>}
+        <Link to={`/problem/${submission.problem_slug}/submit${contest}`}>Nộp lại</Link>
+      </>}
     </nav>
-
-    {tab === "result" ? <section className="submission-detail-card">
-      <div className="submission-live-status">
-        {pending ? <div><span>{submission.verdict === "QUEUED" ? "Đang chờ" : progressText[submission.progress_phase] ?? "Đang chấm"}{submission.progress_phase === "TESTING" ? ` · ${submission.current_test}/${total}` : ""}</span><div className="submission-progress"><i style={{ width: `${progress}%` }} /></div></div> : <div className="submission-final-status">
-          <PandaMood mood={submission.verdict === "AC" ? "happy" : "sad"} />
-          <div><VerdictBadge verdict={submission.verdict} detailed /><b>{submission.passed_tests} / {total} test đạt · Điểm cuối cùng: {submission.score.toFixed(2)} / {submission.total_points.toFixed(2)} điểm</b></div>
-          {submission.verdict === "AC" && <div className="submission-confetti" aria-hidden="true">{Array.from({ length: 14 }, (_, i) => <i key={i} style={{ left: `${((i * 41) % 190) - 95}px`, animationDelay: `${(i % 7) * 0.08}s` }} />)}</div>}
-        </div>}
+    {!showCode ? <section className="judge-results">
+      <h2>Kết quả</h2>
+      <div className="judge-status" role="status">
+        {pending ? <div className="judge-pending">
+          <LoaderCircle className="spin" size={16} />
+          {submission.verdict === "QUEUED" ? "Đang chờ chấm" : progressText[submission.progress_phase] ?? "Đang chấm"}
+          {submission.progress_phase === "TESTING" && total > 0 && <b>{submission.current_test}/{total}</b>}
+          <progress aria-label="Tiến độ chấm bài" max={100} value={progress || undefined} />
+        </div> : <>
+          {submission.verdict !== "AC" && <VerdictBadge verdict={submission.verdict} detailed />}
+          {Object.entries(counts).map(([verdict, count]) => <b key={verdict} className={verdict === "AC" ? "judge-ok" : "judge-fail"}>
+            {verdict === "AC" ? <Check size={16} strokeWidth={4} aria-label="AC" /> : verdict} ×{count}
+          </b>)}
+          {!resultCount && submission.verdict === "AC" && <VerdictBadge verdict="AC" detailed />}
+        </>}
       </div>
-
       {compileLog && <div className="compile-error-box"><b>Lỗi biên dịch</b><pre>{compileLog}</pre></div>}
 
-      <h2>Kết quả từng test</h2>
+
       <div className="live-test-list">
-        {submission.results.map(result => <article className="live-test-row" key={result.test_idx}>
-          <div className="live-test-summary"><b>Test case #{result.test_idx}:</b><VerdictBadge verdict={result.verdict} detailed /><span>{result.time_ms ?? "—"} ms</span><span>{result.memory_kb ?? "—"} KB</span></div>
-          {(result.sample_input != null || result.sample_expected != null || result.sample_actual != null) && <details className="sample-diagnostic">
-            <summary>Xem input, output mong đợi và output của bạn</summary>
+        {submission.results.map(result => {
+          const sample = result.sample_input != null || result.sample_expected != null || result.sample_actual != null;
+          const log = result.verdict !== "CE" && result.log;
+          const row = <div className="live-test-summary">
+            <b>Test case #{result.test_idx}:</b>
+            <VerdictBadge verdict={result.verdict} detailed />
+            <span>[{seconds(result.time_ms)}, {memory(result.memory_kb)}]</span>
+            <span>({result.score}/{result.max_score})</span>
+          </div>;
+          return <article className="live-test-row" key={result.test_idx}>
+            {sample || log ? <details className="sample-diagnostic">
+              <summary>{row}</summary>
+              {sample && <>
             {result.sample_truncated && <p className="muted">Nội dung dài; phần xem trước được giới hạn 100 KB.</p>}
             <div><label>Input<pre>{result.sample_input}</pre></label><label>Output mong đợi<pre>{result.sample_expected}</pre></label><label>Output của bạn<pre>{result.sample_actual}</pre></label></div>
-          </details>}
-          {result.log && result.verdict !== "CE" && <pre className="test-log">{result.log}</pre>}
-        </article>)}
-        {pending && resultCount === 0 && <p className="muted">Judge đang chuẩn bị sandbox...</p>}
+              </>}
+              {log && <pre className="test-log">{log}</pre>}
+            </details> : row}
+          </article>;
+        })}
+
       </div>
 
-      <div className="submission-resource-summary">
-        <span><b>Tài nguyên tổng:</b> {sumTime} ms · {(maxMemory / 1024).toFixed(2)} MB bộ nhớ cao nhất</span>
-        <span><b>Thời gian chạy test lâu nhất:</b> {slowest} ms</span>
-        <b>Điểm cuối cùng: {submission.score.toFixed(2)} / {submission.total_points.toFixed(2)} điểm</b>
-      </div>
-    </section> : <section className="submission-detail-card source-tab-panel">
-      <div className="source-tab-toolbar"><div><h2>Mã nguồn thô</h2><span>{submission.code?.split("\n").length ?? 0} dòng · {languageNames[submission.language] ?? submission.language}</span></div><button className="secondary-button" onClick={() => void copySource()}>{copied ? <Check size={15} /> : <Copy size={15} />}{copied ? "Đã copy" : "Copy"}</button></div>
-      {sourceError ? <div className="error-card">{sourceError}</div> : submission.code ? <CodeMirror value={submission.code} height="min(72vh, 850px)" extensions={[languageExtension]} editable={false} readOnly basicSetup={{ lineNumbers: true, foldGutter: true, highlightActiveLine: false, autocompletion: false }} /> : <p className="muted">Đang tải mã nguồn...</p>}
+      {!pending && <div className="judge-totals">
+        <div><b>Tài nguyên:</b> {seconds(hasTime ? sumTime : submission.time_ms)}, {memory(submission.results.some(r => r.memory_kb != null) ? maxMemory : submission.memory_kb)}</div>
+        <div><b>Thời gian chạy test lâu nhất:</b> {seconds(hasTime ? slowest : null)}</div>
+        <div><b>Điểm cuối cùng:</b> {submission.passed_tests}/{total} ({points(submission.score)}/{points(submission.total_points)} điểm)</div>
+      </div>}
+    </section> : <section className="judge-code">
+      {sourceError ? <div className="error-card">{sourceError}</div> : submission.code === undefined ? <p>Đang tải mã nguồn…</p> :
+        !submission.code ? <p>Không có mã nguồn.</p> : <>
+          <button className="judge-copy" onClick={copySource}>{copied ? "Đã chép" : "Copy"}</button>
+          {copyError && <p role="alert">Không truy cập được clipboard. Hãy chọn và sao chép mã nguồn.</p>}
+          {raw ? <pre>{submission.code}</pre> : <CodeMirror value={submission.code} extensions={[submission.language === "cpp17" ? cpp() : submission.language === "java" ? java() : python()]} editable={false} readOnly
+            basicSetup={{ lineNumbers: true, foldGutter: false, highlightActiveLine: false, highlightActiveLineGutter: false, autocompletion: false }} />}
+        </>}
     </section>}
-  </>;
+    <div className="judge-more">
+    {previous && <Link to={`/compare?a=${previous.id}&b=${submission.id}`}>So sánh với lần trước</Link>}
+    {attempts.length > 1 && <nav className="submission-attempts" aria-label="Các lần làm">{attempts.map(attempt => <Link key={attempt.id} className={attempt.id === submission.id ? "current" : ""} to={`/submissions/${attempt.id}`}>Lần {attempt.attempt_no} · {attempt.id === submission.id ? submission.verdict : attempt.verdict}</Link>)}</nav>}
+
+      <Link to="/submissions">Danh sách bài nộp</Link>
+    </div>
+  </div>;
 }

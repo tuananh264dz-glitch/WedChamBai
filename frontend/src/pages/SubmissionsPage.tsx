@@ -1,80 +1,128 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { ChevronLeft, ChevronRight, CircleUserRound, Code2, PieChart, Search } from "lucide-react";
-import PageHeading from "../components/PageHeading";
+import { List, UserRound, PieChart, Search } from "lucide-react";
+import { useAuth } from "../lib/auth";
+import "./ProblemsPage.css";
+import "./SubmissionsPage.css";
 import Loading from "../components/Loading";
 import { getSubmissions } from "../lib/api";
 import type { Submission } from "../lib/types";
 
-const pageSize = 12;
+const pageSize = 20;
 
 export default function SubmissionsPage() {
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setParams] = useSearchParams();
+  const { user } = useAuth();
+  const [error, setError] = useState(false);
   const [all, setAll] = useState<Submission[]>([]);
   const [loading, setLoading] = useState(true);
-  const [status, setStatus] = useState(searchParams.get("verdict") ?? "Tất cả");
-  const [language, setLanguage] = useState("Tất cả");
-  const [problem, setProblem] = useState(searchParams.get("problem") ?? "");
-  const [day, setDay] = useState(searchParams.get("date") ?? "");
-  const [username] = useState(searchParams.get("username") ?? "");
-  const [query, setQuery] = useState("");
+  const username = searchParams.get("username") ?? "";
+  const mine = username === user?.username;
+  const status = searchParams.get("verdict") ?? "";
+  const language = searchParams.get("language") ?? "";
+  const problem = searchParams.get("problem") ?? "";
+  const day = searchParams.get("date") ?? "";
+  const query = searchParams.get("q") ?? "";
   const [page, setPage] = useState(0);
 
   useEffect(() => {
+    let live = true;
+    setPage(0);
+    setLoading(true);
+    setError(false);
+    setAll([]);
     const params = new URLSearchParams();
     if (day) params.set("date", day);
     if (username) params.set("username", username);
-    getSubmissions(params.size ? `&${params}` : "").then(setAll).finally(() => setLoading(false));
-  }, [day, username]);
+    if (status && status !== "Tất cả") params.set("verdict", status);
+    if (language) params.set("language", language);
+    getSubmissions("&" + params).then(data => { if (live) setAll(data); })
+      .catch(() => { if (live) setError(true); })
+      .finally(() => { if (live) setLoading(false); });
+    return () => { live = false; };
+  }, [day, username, status, language]);
 
-  const filtered = all.filter(s => (status === "Tất cả" || s.verdict === status) &&
-    (language === "Tất cả" || s.language === language) &&
-    (!day || new Date(s.created_at).toLocaleDateString("en-CA", { timeZone: "Asia/Ho_Chi_Minh" }) === day) &&
+  const filtered = useMemo(() => all.filter(s =>
     (!problem || s.problem_slug.includes(problem)) &&
-    (!query || `${s.problem_title ?? ""} ${s.problem_slug}`.toLowerCase().includes(query.toLowerCase())));
+    (!query || `${s.problem_title ?? ""} ${s.problem_slug}`.toLowerCase().includes(query.toLowerCase()))), [all, problem, query]);
   const rows = filtered.slice(page * pageSize, (page + 1) * pageSize);
   const counts = useMemo(() => {
     const result: Record<string, number> = {};
-    all.forEach(s => { result[s.verdict] = (result[s.verdict] ?? 0) + 1; });
+    filtered.forEach(s => { result[s.verdict] = (result[s.verdict] ?? 0) + 1; });
     return result;
-  }, [all]);
+  }, [filtered]);
   const total = Math.max(1, Math.ceil(filtered.length / pageSize));
 
-  return <>
-    <PageHeading title="Danh sách bài nộp" subtitle="Lịch sử các lần gửi lời giải và kết quả chấm." />
-    <div className="tab-row right-tabs"><button className="selected"><Code2 size={17} /> Tất cả</button><button><CircleUserRound size={17} /> Bài nộp của tôi</button></div>
-    <div className="page-grid submissions-grid">
+  function switchTab(name: string) {
+    const params = new URLSearchParams(searchParams);
+    if (name) params.set("username", name);
+    else params.delete("username");
+    setParams(params);
+  }
+  const first = Math.max(0, Math.min(page - 1, total - 3));
+  return <div className="problem-catalog submission-catalog">
+    <div className="catalog-heading">
+      <h1>Danh sách bài nộp{username && !mine ? " · " + username : ""}</h1>
+      <nav aria-label="Phạm vi bài nộp">
+        <button aria-pressed={!username} onClick={() => switchTab("")}><List size={16} /> Tất cả</button>
+        {user && <button aria-pressed={mine} onClick={() => switchTab(user.username)}><UserRound size={15} /> Bài nộp của tôi</button>}
+      </nav>
+    </div>
+    <div className="submission-columns">
       <section>
-        <div className="pagination-row"><div className="pagination"><button disabled={page === 0} onClick={() => setPage(Math.max(0, page - 1))}><ChevronLeft size={15} /></button>{Array.from({ length: Math.min(total, 5) }, (_, i) => <button key={i} className={page === i ? "current" : ""} onClick={() => setPage(i)}>{i + 1}</button>)}{total > 5 && <span>…</span>}<button disabled={page >= total - 1} onClick={() => setPage(Math.min(total - 1, page + 1))}><ChevronRight size={15} /></button></div><span className="results-count">{filtered.length} bài nộp</span></div>
-        {loading ? <Loading /> : <div className="submission-list">
+        <div className="pagination-row"><div className="pagination">
+          <button aria-label="Trang trước" disabled={!page} onClick={() => setPage(page - 1)}>«</button>
+          {first > 0 && <button aria-label="Trang đầu" onClick={() => setPage(0)}>…</button>}
+          {Array.from({ length: Math.min(total, 3) }, (_, i) => first + i).map(i =>
+            <button key={i} className={page === i ? "current" : ""} onClick={() => setPage(i)}>{i + 1}</button>)}
+          {first + 3 < total && <button aria-label="Trang cuối" onClick={() => setPage(total - 1)}>…</button>}
+          <button aria-label="Trang sau" disabled={page >= total - 1} onClick={() => setPage(page + 1)}>»</button>
+        </div></div>
+        {error ? <p role="alert">Không tải được bài nộp. Vui lòng thử lại.</p> : loading ? <Loading /> : <div className="submission-list">
           {rows.map(s => <article className="submission-row" key={s.id} role="link" tabIndex={0} aria-label={`${s.problem_title ?? s.problem_slug} · ${s.passed_tests}/${s.total_tests} · ${s.verdict}`}
             onClick={() => navigate(`/submissions/${s.id}`)}
-            onKeyDown={event => { if (event.key === "Enter") navigate(`/submissions/${s.id}`); }}>
-            <div className={`score-box score-${s.verdict.toLowerCase()}`}><b>{s.passed_tests} / {s.total_tests}</b><span>{s.verdict} | {s.language === "cpp17" ? "C++17" : s.language === "python3" ? "Python 3" : "Java"}</span></div>
+            onKeyDown={event => { if (event.key === "Enter" && event.target === event.currentTarget) navigate(`/submissions/${s.id}`); }}>
+            <div className={`score-box score-${s.verdict.toLowerCase()}`}><b>{s.verdict === "CE" || !s.total_tests ? "---" : s.passed_tests + " / " + s.total_tests}</b><span>{s.verdict} | {s.language.startsWith("cpp") ? "C++" + s.language.slice(3) : s.language === "python3" ? "Python 3" : s.language === "java" ? "Java" : s.language}</span></div>
             <div className="submission-main"><Link to={`/submissions/${s.id}`} className="submission-title" onClick={event => event.stopPropagation()}>{s.problem_title ?? s.problem_slug}</Link><div className="submission-sub"><Link to={`/user/${s.username ?? "owner"}`} onClick={event => event.stopPropagation()}>{s.username ?? "owner"}</Link><time>{formatSubmissionTime(s.created_at)}</time></div></div>
-            <div className="submission-links"><Link to={`/submissions/${s.id}`} onClick={event => event.stopPropagation()}>xem</Link><Link to={`/submissions/${s.id}?code=true`} onClick={event => event.stopPropagation()}>mã nguồn</Link></div>
-            <div className="submission-metrics"><b>{s.time_ms == null ? "—" : `${(s.time_ms / 1000).toFixed(2)}s`}</b><span>{s.memory_kb == null ? "—" : `${(s.memory_kb / 1024).toFixed(1)} MB`}</span></div>
+            <div className="submission-links"><Link to={`/submissions/${s.id}`} onClick={event => event.stopPropagation()}>xem</Link>{(user?.is_admin || user?.username === s.username) && <> · <Link to={`/submissions/${s.id}?code=true`} onClick={event => event.stopPropagation()}>mã nguồn</Link></>}</div>
+            <div className="submission-metrics"><b>{s.time_ms == null ? "—" : `${(s.time_ms / 1000).toFixed(2).replace(".", ",")}s`}</b><span>{s.memory_kb == null ? "—" : `${(s.memory_kb / 1024).toFixed(1)} MB`}</span></div>
           </article>)}
           {rows.length === 0 && <div className="empty-state">Chưa có bài nộp phù hợp.</div>}
         </div>}
       </section>
-      <aside className="sidebar-stack">
-        <div className="filter-card compact-filter">
+      <aside className="catalog-side">
+        <div className="filter-card">
           <div className="card-title">Lọc các bài nộp <Search size={20} /></div>
-          <div className="filter-content">
-            <label className="field-label">Trạng thái<select value={status} onChange={e => { setStatus(e.target.value); setPage(0); }}><option>Tất cả</option>{["AC", "WA", "TLE", "MLE", "OLE", "RE", "CE", "SE", "QUEUED", "RUNNING"].map(v => <option key={v}>{v}</option>)}</select></label>
-            <label className="field-label">Ngôn ngữ<select value={language} onChange={e => setLanguage(e.target.value)}><option>Tất cả</option><option value="cpp17">C++17</option><option value="python3">Python 3</option><option value="java">Java</option></select></label>
-            <label className="field-label">Bài tập<input value={problem} onChange={e => setProblem(e.target.value)} placeholder="Lọc theo bài..." /></label>
-            <label className="field-label">Ngày (Hồ Chí Minh)<input type="date" value={day} onChange={e => { setDay(e.target.value); setPage(0); }} /></label>
-            <label className="field-label">Từ khóa<input value={query} onChange={e => setQuery(e.target.value)} placeholder="Tìm bài nộp..." /></label>
-            <div className="filter-buttons"><button className="primary-button" onClick={() => setPage(0)}>Tìm</button></div>
+          <form className="filter-content" key={searchParams.toString()} onSubmit={event => {
+            event.preventDefault();
+            const params = new URLSearchParams();
+            if (username) params.set("username", username);
+            new FormData(event.currentTarget).forEach((value, key) => {
+              if (typeof value === "string" && value.trim()) params.set(key, value.trim());
+            });
+            setPage(0);
+            setParams(params);
+          }}>
+            <label className="field-label">Trạng thái<select name="verdict" defaultValue={status}><option value="">Lọc theo trạng thái...</option>{["AC", "WA", "TLE", "MLE", "OLE", "RE", "CE", "SE", "QUEUED", "RUNNING"].map(v => <option key={v}>{v}</option>)}</select></label>
+            <label className="field-label">Ngôn ngữ<select name="language" defaultValue={language}><option value="">Lọc theo ngôn ngữ...</option><option value="cpp17">C++17</option><option value="python3">Python 3</option><option value="java">Java</option></select></label>
+            <label className="field-label">Bài tập<input name="problem" defaultValue={problem} placeholder="Lọc theo mã bài..." /></label>
+            <details open={!!day || !!query}><summary>Ngày và từ khóa</summary>
+              <label className="field-label">Ngày (Hồ Chí Minh)<input type="date" name="date" defaultValue={day} /></label>
+              <label className="field-label">Từ khóa<input name="q" defaultValue={query} placeholder="Tìm bài nộp..." /></label>
+            </details>
+            <div className="filter-buttons"><button className="primary-button">Tìm</button></div>
+          </form>
+        </div>
+        <div className="filter-card"><div className="card-title">Thống kê <PieChart size={19} /></div>
+          <div className="chart-area">
+            <div className="pie-chart" role="img" aria-label="Tỷ lệ kết quả chấm" title={Object.entries(counts).map(([key,n]) => key + ": " + n).join(" · ")} style={{ background: pieBackground(counts) }} />
+            {loading || error ? "—" : "Tổng: " + filtered.length + (all.length === 100 ? " (trong 100 bài gần nhất)" : "")}
           </div>
         </div>
-        <div className="filter-card stats-card"><div className="card-title">Thống kê <PieChart size={19} /></div><div className="chart-area"><div className="pie-chart" style={{ background: pieBackground(counts) }} /><div className="legend-list">{Object.entries(counts).map(([key, value]) => <span key={key}><i className={`legend-dot dot-${key.toLowerCase()}`} />{key} <b>{value}</b></span>)}</div><small>Tổng: {all.length} bài nộp</small></div></div>
       </aside>
     </div>
-  </>;
+  </div>;
 }
 
 function formatSubmissionTime(value: string) {
@@ -85,7 +133,7 @@ function formatSubmissionTime(value: string) {
 }
 
 function pieBackground(counts: Record<string, number>) {
-  const colors: Record<string, string> = { AC: "#00ad45", WA: "#f04425", TLE: "#475a70", MLE: "#a0b8b8", RE: "#ffa51c", CE: "#6e7d95", QUEUED: "#39a7d8", RUNNING: "#8b5cf6" };
+  const colors: Record<string, string> = { AC: "#00ab29", WA: "#f33200", TLE: "#475a70", MLE: "#a0b8b8", RE: "#ffa51c", CE: "#6e7d95", QUEUED: "#39a7d8", RUNNING: "#8b5cf6" };
   const entries = Object.entries(counts);
   const total = entries.reduce((sum, [, count]) => sum + count, 0) || 1;
   let start = 0;

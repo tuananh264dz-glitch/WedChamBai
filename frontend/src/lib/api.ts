@@ -1,4 +1,6 @@
-import type { ActivityDay, AppearanceSettings, BulkImportPreview, BulkImportResult, GeneratedTests, GroupDetails, GroupSummary, Language, PdfDraftsResponse, PdfExtraction, PointHistoryDay, Problem, ProblemInput, ProfileSummary, Submission, SubmissionDetail } from "./types";
+import type { RankingPageData, RankingScope, Contest, ContestBoard, ContestInput, ContestPhase, ContestProblem } from "./types";
+import type { BlogInput, BlogPost, BlogSummary, CommentItem, CommentTarget, CursorPage } from "./types";
+import type { AcceptedSolution, ActivityDay, AppearanceSettings, BulkImportPreview, BulkImportResult, GeneratedTests, GroupDetails, GroupSummary, Language, PdfDraftsResponse, PdfExtraction, PointHistoryDay, Problem, ProblemInput, ProblemMe, ProfileSummary, RunResult, Submission, SubmissionDetail } from "./types";
 
 const base = (import.meta.env.VITE_API_BASE as string | undefined) ?? "";
 
@@ -35,6 +37,37 @@ export async function login(username: string, password: string) {
     method: "POST", body: JSON.stringify({ identifier: username, password }),
   });
 }
+export const getComments = (kind: CommentTarget, id: number, cursor?: number) =>
+  request<CursorPage<CommentItem>>(`/api/comments?target_type=${kind}&target_id=${id}${cursor ? "&cursor=" + cursor : ""}`);
+export const postComment = (target_type: CommentTarget, target_id: number, parent_id: number | null, body_md: string, is_spoiler: boolean) =>
+  request<CommentItem>("/api/comments", { method: "POST", body: JSON.stringify({ target_type, target_id, parent_id, body_md, is_spoiler }) });
+export const editComment = (id: number, body_md: string, is_spoiler: boolean) =>
+  request<CommentItem>(`/api/comments/${id}`, { method: "PATCH", body: JSON.stringify({ body_md, is_spoiler }) });
+export const deleteComment = (id: number) => request<void>(`/api/comments/${id}`, { method: "DELETE" });
+
+export const getBlogs = (sort: "new" | "top", author: string, cursor?: number) =>
+  request<CursorPage<BlogSummary>>(`/api/blogs?sort=${sort}&author=${encodeURIComponent(author)}${cursor ? "&cursor=" + cursor : ""}`);
+export const getBlog = (id: number) => request<BlogPost>(`/api/blogs/${id}`);
+export const saveBlog = (data: BlogInput, id?: number) =>
+  request<{ id: number }>(id ? `/api/blogs/${id}` : "/api/blogs", { method: id ? "PATCH" : "POST", body: JSON.stringify(data) });
+export const deleteBlog = (id: number) => request<void>(`/api/blogs/${id}`, { method: "DELETE" });
+export const voteBlog = (id: number, value: 1 | -1) =>
+  request<Pick<BlogPost, "score" | "my_vote">>(`/api/blogs/${id}/vote`, { method: "POST", body: JSON.stringify({ value }) });
+
+const contestPath = (slug: string) => "/api/contests/" + encodeURIComponent(slug);
+export const contestsPage = (page: number, status?: ContestPhase, q = "", publicOnly = false) =>
+  request<{ items: Contest[]; more: boolean; total: number }>(`/api/contests?page=${page}&q=${encodeURIComponent(q)}&public_only=${publicOnly}${status ? "&status=" + status : ""}`);
+export const getContest = (slug: string) => request<Contest>(contestPath(slug));
+export const contestProblems = (slug: string) => request<ContestProblem[]>(contestPath(slug) + "/problems");
+export const contestBoard = (slug: string, page: number) => request<ContestBoard>(contestPath(slug) + "/scoreboard?page=" + page);
+export const contestAction = (slug: string, action: "register" | "rejudge" | "unfreeze" | "finalize") =>
+  request<{ queued_count?: number; rated_count?: number }>(contestPath(slug) + "/" + action, { method: "POST" });
+export const saveContest = (data: ContestInput, problems: ContestProblem[], slug?: string) =>
+  request<{ slug: string }>(slug ? contestPath(slug) : "/api/contests", {
+    method: slug ? "PATCH" : "POST", body: JSON.stringify({ ...data, problems: problems.map(({ problem_id, label }, position) => ({ problem_id, label, position })) }),
+  });
+export const removeContest = (slug: string) => request<void>(contestPath(slug), { method: "DELETE" });
+
 export const getAuthMe = () => request<AuthUser>("/api/auth/me");
 export const logout = () => request<void>("/api/auth/logout", { method: "POST" });
 export const registerAccount = (full_name: string, email: string, username: string, password: string) => request<{ message: string }>("/api/auth/register", { method: "POST", body: JSON.stringify({ full_name, email, username, password }) });
@@ -50,7 +83,10 @@ export const getProblemPage = (params: { q: string; page: number; limit: number;
   if (params.difficulty) query.set("difficulty", params.difficulty);
   return request<{ items: Problem[]; total: number; page: number; page_size: number }>(`/api/problems?${query}`);
 };
-export const getProblem = (slug: string) => request<Problem>(`/api/problems/${encodeURIComponent(slug)}`);
+const contestParam = (contest?: string) => contest ? "?contest=" + encodeURIComponent(contest) : "";
+export const getProblem = (slug: string, contest?: string) => request<Problem>(`/api/problems/${encodeURIComponent(slug)}${contestParam(contest)}`);
+export const getProblemMe = (slug: string, contest?: string) => request<ProblemMe>(`/api/problems/${encodeURIComponent(slug)}/me${contestParam(contest)}`);
+export const getAcceptedSolutions = (slug: string) => request<AcceptedSolution[]>(`/api/problems/${encodeURIComponent(slug)}/solutions`);
 export const getGroups = () => request<GroupSummary[]>("/api/groups");
 export const createGroup = (name: string) => request<GroupSummary>("/api/groups", { method: "POST", body: JSON.stringify({ name }) });
 export const getGroup = (id: number) => request<GroupDetails>(`/api/groups/${id}`);
@@ -60,11 +96,21 @@ export const addGroupMember = (id: number, username: string) => request<GroupDet
 export const removeGroupMember = (id: number, username: string) => request<void>(`/api/groups/${id}/members/${encodeURIComponent(username)}`, { method: "DELETE" });
 export const leaveGroup = (id: number) => request<void>(`/api/groups/${id}/leave`, { method: "POST" });
 export const getSubmissions = (params = "") => request<Submission[]>(`/api/submissions?limit=100${params}`);
-export type LeaderboardEntry = { rank: number; username: string; display_name: string; is_owner: boolean; rating: number; points: number; solved: number };
-export const getLeaderboard = () => request<LeaderboardEntry[]>("/api/leaderboard");
+export type LeaderboardEntry = { rank: number; username: string; display_name: string; is_owner: boolean; contribution: number; rating: number; points: number; solved: number };
+export const getLeaderboard = () => request<LeaderboardEntry[]>("/api/leaderboard/members");
+export const getRanking = (scope: RankingScope, page: number, groupId?: number) =>
+  request<RankingPageData>(`/api/leaderboard?scope=${scope}&page=${page}&limit=50${groupId ? "&group_id=" + groupId : ""}`);
 export const getProfile = () => request<ProfileSummary>("/api/profile");
 export const getUserProfile = (username: string) => request<ProfileSummary>(`/api/users/${encodeURIComponent(username)}/profile`);
-export const saveProfile = (data: Pick<ProfileSummary, "display_name" | "email" | "bio">) => request<Pick<ProfileSummary, "display_name" | "email" | "bio">>("/api/settings/profile", { method: "PATCH", body: JSON.stringify(data) });
+type ProfileForm = Pick<ProfileSummary, "display_name" | "email" | "bio" | "country" | "school" | "organization">;
+export const getSolved = (name: string) =>
+  request<import("./types").SolvedData>(`/api/profile/${encodeURIComponent(name)}/solved`);
+export const setFollowing = (name: string, follow: boolean) =>
+  request<Pick<ProfileSummary, "is_following" | "followers_count">>(`/api/users/${encodeURIComponent(name)}/follow`,
+    { method: follow ? "POST" : "DELETE" });
+export const getConnections = (name: string, kind: "followers" | "following", page: number) =>
+  request<{ items: import("./types").ProfilePerson[]; more: boolean }>(`/api/users/${encodeURIComponent(name)}/${kind}?page=${page}`);
+export const saveProfile = (data: ProfileForm) => request<ProfileForm>("/api/settings/profile", { method: "PATCH", body: JSON.stringify(data) });
 export const changePassword = (current_password: string, new_password: string) => request<{ message: string }>("/api/settings/password", { method: "PATCH", body: JSON.stringify({ current_password, new_password }) });
 export const uploadProfileAvatar = (file: File) => {
   const form = new FormData(); form.append("file", file);
@@ -83,9 +129,13 @@ export const getPointsHistory = (from: string, to: string) => request<PointHisto
 export const getSubmission = (id: number, includeCode = false) => request<SubmissionDetail>(`/api/submissions/${id}${includeCode ? "?include_code=true" : ""}`);
 export type SubmissionAttempt = { id: number; attempt_no: number; verdict: string; score: number; language: string; created_at: string };
 export const getSubmissionAttempts = (id: number) => request<SubmissionAttempt[]>(`/api/submissions/${id}/attempts`);
-export const submitCode = (problem_slug: string, language: Language, code: string) =>
+export const createRun = (language: Language, code: string, input: string, signal: AbortSignal) =>
+  request<{ id: number }>("/api/run", { method: "POST", body: JSON.stringify({ language, code, input }), signal });
+export const getRun = (id: number, signal: AbortSignal) => request<RunResult>(`/api/run/${id}`, { signal });
+
+export const submitCode = (problem_slug: string, language: Language, code: string, contest_slug?: string) =>
   request<{ id: number; verdict: string }>("/api/submissions", {
-    method: "POST", body: JSON.stringify({ problem_slug, language, code }),
+    method: "POST", body: JSON.stringify({ problem_slug, language, code, contest_slug }),
   });
 
 export const createProblem = (problem: Partial<Problem>) => request<Problem>("/api/problems", {
