@@ -1,0 +1,40 @@
+.blog-shell, .talk-thread {
+  --talk-edge: #cfdbd3; --talk-bg: #fff; --talk-muted: #58685e; --talk-accent: #147244; --talk-fill: #eaf6ed;
+  min-width: 0; overflow-wrap: anywhere;
+}
+html[data-theme="dark"] :is(.blog-shell, .talk-thread) {
+  --talk-edge: #43594b; --talk-bg: #16241d; --talk-muted: #b6c9be; --talk-accent: #91e3aa; --talk-fill: #213e2e; color: #e0ede4;
+}
+.blog-shell { max-width: 960px; margin: 0 auto; padding: clamp(12px, 3vw, 30px); background: var(--talk-bg); border: 1px solid var(--talk-edge); border-radius: 8px; }
+.blog-heading, .talk-actions, .blog-entry { display: flex; align-items: center; gap: 10px; }
+.blog-heading, .talk-actions { flex-wrap: wrap; }
+.blog-heading { justify-content: space-between; }
+.blog-entry, .talk-row, .talk-thread { border-top: 1px solid var(--talk-edge); padding: 14px 0; margin-top: 12px; }
+.blog-entry h2 { margin: 0; font-size: 20px; }
+.blog-entry > div { min-width: 0; }
+.blog-score { flex: 0 0 60px; text-align: center; color: var(--talk-muted); font-size: 13px; }
+.blog-score b { display: block; font-size: 21px; color: var(--talk-accent); }
+.talk-actions { margin: 8px 0; font-size: 14px; }
+.talk-actions small { color: var(--talk-muted); }
+.talk-actions button:not(.primary-button,.secondary-button), .blog-shell nav a {
+  display: inline-flex; align-items: center; background: transparent; color: var(--talk-muted); cursor: pointer;
+  padding: 5px 9px; border: 1px solid transparent; border-radius: 5px; font: inherit;
+}
+.talk-actions button:is([aria-pressed=true],:hover):not(.primary-button,.secondary-button),
+.blog-shell nav a[aria-current], .blog-tag { background: var(--talk-fill); color: var(--talk-accent); }
+.blog-tag { padding: 3px 8px; border-radius: 4px; font-size: 13px; }
+.talk-composer { display: grid; gap: 8px; padding: 0; min-width: 0; border: 0; margin: 12px 0; }
+.talk-composer input[type=text], .md-compose textarea, .md-preview {
+  box-sizing: border-box; width: 100%; padding: 12px; margin-top: 5px; color: inherit;
+  background: var(--talk-bg); border: 1px solid var(--talk-edge); border-radius: 6px;
+}
+.talk-composer input[type=checkbox] { width: auto; vertical-align: middle; }
+.md-compose { min-width: 0; }
+.md-compose textarea { resize: vertical; font: 14px/1.6 monospace; }
+.md-preview { min-height: 110px; }
+.talk-row { scroll-margin-top: 90px; }
+.talk-content { position: relative; min-height: 44px; }
+.talk-hidden { filter: blur(6px); pointer-events: none; user-select: none; max-height: 130px; overflow: hidden; }
+.talk-content > button { position: absolute; z-index: 1; top: 50%; left: 50%; transform: translate(-50%, -50%); background: var(--talk-bg); color: var(--talk-accent); }
+:is(.blog-shell,.talk-thread) .markdown-body { min-width: 0; overflow-x: auto; }
+:is(.blog-shell,.talk-thread) .markdown-body img { max-width: 100%; }

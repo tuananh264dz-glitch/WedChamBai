@@ -6,6 +6,7 @@ __pycache__/
 *.pyc
 dist/
 build/
+/work/
 frontend/node_modules/
 frontend/dist/
 frontend/tsconfig.tsbuildinfo

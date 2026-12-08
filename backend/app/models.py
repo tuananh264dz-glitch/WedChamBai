@@ -4,6 +4,7 @@ from sqlalchemy import Boolean, Date, DateTime, ForeignKey, Index, Integer, Stri
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
+from app.contest_models import Contest, ContestProblem, Participant
 
 
 def utcnow():
@@ -26,6 +27,7 @@ class Problem(Base):
     owner_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), default=1, index=True)
     visibility: Mapped[str] = mapped_column(String(20), default="public", index=True)
     group_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    available_from: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
     samples_json: Mapped[str] = mapped_column(Text, default="[]")
     difficulty: Mapped[str | None] = mapped_column(String(30), nullable=True)
     tags_json: Mapped[str] = mapped_column(Text, default="[]")
@@ -52,8 +54,13 @@ class Testcase(Base):
 
 class Submission(Base):
     __tablename__ = "submissions"
-    __table_args__ = (Index("ix_submissions_problem_created", "problem_id", "created_at"),)
+    __table_args__ = (
+        Index("ix_contest_scores", "contest_id", "user_id", "problem_id", "created_at"),
+        Index("ix_submissions_problem_created", "problem_id", "created_at"),
+        Index("ix_submissions_problem_verdict_user", "problem_id", "verdict", "user_id"),
+    )
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    contest_id: Mapped[int | None] = mapped_column(ForeignKey("contests.id", ondelete="SET NULL"), index=True)
     problem_id: Mapped[int] = mapped_column(ForeignKey("problems.id", ondelete="RESTRICT"), index=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), default=1, index=True)
     language: Mapped[str] = mapped_column(String(30))
@@ -107,6 +114,7 @@ class Job(Base):
     generation_run_id: Mapped[int | None] = mapped_column(ForeignKey("generation_runs.id", ondelete="CASCADE"), unique=True, index=True, nullable=True)
     job_type: Mapped[str] = mapped_column(String(20), default="submission")
     status: Mapped[str] = mapped_column(String(20), default="QUEUED", index=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -164,6 +172,10 @@ class DailyStat(Base):
 
 class User(Base):
     __tablename__ = "users"
+    country: Mapped[str | None] = mapped_column(String(2))
+    school: Mapped[str | None] = mapped_column(String(120))
+    organization: Mapped[str | None] = mapped_column(String(120))
+    last_active_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     username: Mapped[str] = mapped_column(String(40), unique=True, index=True)
     display_name: Mapped[str] = mapped_column(String(80), default="")
@@ -172,6 +184,7 @@ class User(Base):
     avatar_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     password_hash: Mapped[str | None] = mapped_column(Text, nullable=True)
     must_change_password: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    token_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
     role: Mapped[str] = mapped_column(String(20), default="member")
     email_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -179,6 +192,12 @@ class User(Base):
 
 class RatingHistory(Base):
     __tablename__ = "rating_history"
+    __table_args__ = (Index("ix_rating_user_created", "user_id", "created_at"),
+                      Index("ix_rating_contest_id", "contest_id"),
+                      Index("uq_rating_contest_user", "contest_id", "user_id", unique=True))
+    contest_id: Mapped[int | None] = mapped_column(ForeignKey("contests.id", ondelete="SET NULL"))
+    rank: Mapped[float | None]
+    delta: Mapped[int | None]
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     contest_name: Mapped[str] = mapped_column(String(200))

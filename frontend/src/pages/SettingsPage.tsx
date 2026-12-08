@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { ImagePlus, KeyRound, Palette, Save, UserRound } from "lucide-react";
 import Loading from "../components/Loading";
 import PageHeading from "../components/PageHeading";
+import ProfileFieldsForm from "../components/profile/ProfileFieldsForm";
 import { changePassword, confirmEmailVerification, getAppearanceSettings, getProfile, requestEmailVerification, saveBackgroundPreset, saveProfile, uploadBackgroundImage, uploadProfileAvatar } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { applyAppearance, notifyAppearanceChanged } from "../lib/appearance";
@@ -27,6 +28,7 @@ export default function SettingsPage() {
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
   const [bio, setBio] = useState("");
+  const [extra, setExtra] = useState({ country: "", school: "", organization: "" });
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [loading, setLoading] = useState(true);
@@ -39,6 +41,7 @@ export default function SettingsPage() {
   useEffect(() => {
     Promise.all([getProfile(), getAppearanceSettings()]).then(([summary, settings]) => {
       setProfile(summary); setDisplayName(summary.display_name); setEmail(summary.email ?? ""); setBio(summary.bio);
+      setExtra({ country: summary.country ?? "", school: summary.school ?? "", organization: summary.organization ?? "" });
       setAppearance(settings); applyAppearance(settings);
     }).catch(reason => setError(readableError(reason))).finally(() => setLoading(false));
   }, []);
@@ -46,7 +49,8 @@ export default function SettingsPage() {
   async function saveProfileForm(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError(""); setSuccess("");
     try {
-      const saved = await saveProfile({ display_name: displayName, email, bio });
+      const saved = await saveProfile({ display_name: displayName, email, bio, ...extra });
+      setExtra({ country: saved.country ?? "", school: saved.school ?? "", organization: saved.organization ?? "" });
       setProfile(current => current ? { ...current, ...saved } : current);
       if (saved.email !== user?.email) setVerificationSent(false);
       window.dispatchEvent(new Event("pandacode-profile-updated"));
@@ -131,6 +135,7 @@ export default function SettingsPage() {
         <label>Tên hiển thị<input required maxLength={80} value={displayName} onChange={event => setDisplayName(event.target.value)} /></label>
         <label>Email<input type="email" maxLength={254} value={email} onChange={event => setEmail(event.target.value)} placeholder="ten@example.com" /></label>
         {email && user?.email !== email.toLowerCase() && <div className="email-verification"><p>Email chưa được xác thực. Chỉ email đã xác thực mới có thể nhận quyền admin.</p>{!verificationSent ? <button type="button" className="secondary-button" disabled={busy} onClick={() => void sendVerification()}>Gửi mã xác nhận</button> : <form onSubmit={event => void confirmVerification(event)}><input aria-label="Mã xác nhận email" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} value={verificationCode} onChange={event => setVerificationCode(event.target.value.replace(/\D/g, ""))} required /><button className="secondary-button" disabled={busy}>Xác nhận email</button></form>}</div>}
+        <ProfileFieldsForm value={extra} change={setExtra} />
         <label>Giới thiệu<textarea rows={4} maxLength={1000} value={bio} onChange={event => setBio(event.target.value)} placeholder="Viết vài dòng về bạn..." /></label>
         <button className="primary-button" disabled={busy}><Save size={15} /> Lưu hồ sơ</button>
       </form>

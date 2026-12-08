@@ -21,15 +21,20 @@ logger = logging.getLogger("pandacode.auth")
 _lock = threading.Lock()
 _pending: dict[str, dict] = {}
 _registration_attempts: dict[str, list[float]] = {}
+_rate_limits: dict[str, list[float]] = {}
 
 
 def _expire_pending_codes() -> None:
     while True:
         time.sleep(30)
         now = datetime.now(timezone.utc)
+        monotonic_now = time.monotonic()
         with _lock:
             for email in [email for email, item in _pending.items() if item["expires"] <= now]:
                 del _pending[email]
+            for key in [key for key, attempts in _rate_limits.items()
+                        if not any(monotonic_now - at < 3600 for at in attempts)]:
+                del _rate_limits[key]
 
 
 threading.Thread(target=_expire_pending_codes, name="otp-expiry", daemon=True).start()
@@ -64,6 +69,42 @@ def limit_registration_ip(client_ip: str) -> None:
         _registration_attempts[client_ip] = recent
 
 
+def check_rate_limit(key: str, limit: int, window_seconds: int, message: str) -> None:
+    now = time.monotonic()
+    with _lock:
+        recent = [at for at in _rate_limits.get(key, []) if now - at < window_seconds]
+        _rate_limits[key] = recent
+        if len(recent) >= limit:
+            raise HTTPException(status_code=429, detail=message)
+
+
+def record_rate_limit(key: str, limit: int, window_seconds: int, message: str) -> None:
+    now = time.monotonic()
+    with _lock:
+        recent = [at for at in _rate_limits.get(key, []) if now - at < window_seconds]
+        if len(recent) >= limit:
+            _rate_limits[key] = recent
+            raise HTTPException(status_code=429, detail=message)
+        recent.append(now)
+        _rate_limits[key] = recent
+
+
+def consume_rate_limit(key: str, limit: int, window_seconds: int, message: str) -> None:
+    now = time.monotonic()
+    with _lock:
+        recent = [at for at in _rate_limits.get(key, []) if now - at < window_seconds]
+        if len(recent) >= limit:
+            _rate_limits[key] = recent
+            raise HTTPException(status_code=429, detail=message)
+        recent.append(now)
+        _rate_limits[key] = recent
+
+
+def clear_rate_limit(key: str) -> None:
+    with _lock:
+        _rate_limits.pop(key, None)
+
+
 def _code_digest(email: str, code: str) -> str:
     key = get_settings().auth_secret.encode("utf-8")
     return hmac.digest(key, f"{email}:{code}".encode("utf-8"), "sha256").hex()
@@ -71,12 +112,13 @@ def _code_digest(email: str, code: str) -> str:
 
 def _send_code(email: str, code: str) -> bool:
     cfg = get_settings()
-    if not cfg.smtp_host or not cfg.smtp_from or (cfg.smtp_user and not cfg.smtp_password):
+    from_address = cfg.smtp_from.strip() or cfg.smtp_user.strip()
+    if not cfg.smtp_host or not from_address or (cfg.smtp_user and not cfg.smtp_password):
         logger.warning("PandaCode development verification code for %s: %s", email, code)
         return False
     message = EmailMessage()
     message["Subject"] = "Mã xác nhận PandaCode"
-    message["From"] = cfg.smtp_from
+    message["From"] = from_address
     message["To"] = email
     message.set_content(f"Mã xác nhận PandaCode của bạn là {code}. Mã có hiệu lực trong 5 phút.")
     with smtplib.SMTP(cfg.smtp_host, cfg.smtp_port, timeout=15) as smtp:
@@ -108,6 +150,8 @@ def start_email_verification(email: str, user: User) -> bool:
     if email != user.email.strip().lower():
         raise HTTPException(status_code=422, detail="Email cần xác thực phải trùng với email trên hồ sơ.")
     now = datetime.now(timezone.utc)
+    consume_rate_limit(f"otp:send:user:{user.id}", 5, 3600,
+                       "Bạn đã yêu cầu quá nhiều mã xác nhận. Hãy thử lại sau một giờ.")
     with _lock:
         for key in [key for key, item in _pending.items() if item["expires"] <= now]:
             del _pending[key]
@@ -130,6 +174,8 @@ def start_email_verification(email: str, user: User) -> bool:
 def confirm_email_verification(email: str, code: str, user: User, db: Session) -> User:
     email = email.strip().lower()
     now = datetime.now(timezone.utc)
+    consume_rate_limit(f"otp:confirm:user:{user.id}", 10, 3600,
+                       "Bạn đã nhập mã quá nhiều lần. Hãy thử lại sau một giờ.")
     with _lock:
         pending = _pending.get(email)
         if not pending or pending.get("intent") != "verify" or pending.get("user_id") != user.id:
@@ -169,7 +215,10 @@ def google_user(credential: str, db: Session) -> User:
     user = db.scalar(select(User).where(func.lower(User.email) == email))
     now = datetime.now(timezone.utc)
     if user:
-        user.email_verified_at = user.email_verified_at or now
+        if not user.email_verified_at:
+            user.password_hash = None
+            user.token_version += 1
+            user.email_verified_at = now
         db.commit()
         return user
     base = "".join(char for char in email.split("@", 1)[0].lower() if char.isalnum() or char == "_")[:24] or "user"
@@ -192,7 +241,7 @@ def google_user(credential: str, db: Session) -> User:
 
 def set_session(response, user: User) -> None:
     cfg = get_settings()
-    response.set_cookie("pandacode_session", create_access_token(user.username), max_age=7*24*3600,
+    response.set_cookie("pandacode_session", create_access_token(user.username, user.token_version), max_age=7*24*3600,
         httponly=True, secure=cfg.cookie_secure, samesite="lax", path="/")
 
 

@@ -1,12 +1,25 @@
 services:
   # OTP state is process-local; keep exactly one API worker.
+  data-init:
+    build: ./backend
+    user: "0:0"
+    command: ["sh", "-c", "mkdir -p /app/data && find /app/data -type d -exec chown 10001:10001 {} + && if [ -f /app/data/online_judge.db ]; then chown 10001:10001 /app/data/online_judge.db; fi"]
+    volumes:
+      - oj-data:/app/data
+    restart: "no"
+
   backend:
     build: ./backend
     env_file: .env
     ports:
-      - "${API_PORT:-8000}:8000"
+      - "127.0.0.1:${API_PORT:-8000}:8000"
     volumes:
       - oj-data:/app/data
+    cpus: 1.0
+    mem_limit: 768m
+    depends_on:
+      data-init:
+        condition: service_completed_successfully
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]

@@ -25,12 +25,18 @@ from fastapi.responses import FileResponse, Response
 import pymupdf
 from PIL import Image, ImageOps, UnidentifiedImageError
 from starlette.background import BackgroundTask
+from starlette.concurrency import run_in_threadpool
 from sqlalchemy import case, func, or_, select, text
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.config import get_settings
 from app.database import engine, get_db
+from app.discussion_models import BlogPost
+from app.routers import blog, contests, discussion, leaderboard, profile_extra, runs
+from app.badges import evaluate as profile_badges
+from app.rating import latest_ratings, rating_ranks
+from app import contest_scores
 from app.backup import create_backup_archive
 from app.models import (DailyStat, GenerationRun, Generator, Group, GroupMember, Job, Problem, Setting, Solution, Submission,
                         SubmissionCode, SubmissionResult, Testcase, User, RatingHistory)
@@ -41,18 +47,31 @@ from app.schemas import (JudgeResultInput, LoginRequest, ProblemCreate, ProblemR
                          TestcaseCreate, TestcaseUpdate, TestcaseOrder, GenerationSolutionInput,
                          GeneratorInput, GenerationRunInput, ApplyGenerationInput, GenerationJobResult,
                          JobProgressInput, ProfileUpdate, PasswordUpdate, BackgroundUpdate, UserCreate,
-                         GroupCreate, GroupUpdate, GroupMemberAdd)
+                         GroupCreate, GroupUpdate, GroupMemberAdd, JobFailureInput)
 from app.security import require_judge, require_user
 from app.auth_service import (google_user, is_admin, password_hash,
                               password_matches, set_session, start_email_verification,
                               confirm_email_verification, create_account,
-                              limit_registration_ip)
+                              limit_registration_ip, check_rate_limit, record_rate_limit,
+                              clear_rate_limit, consume_rate_limit)
 from app.schemas import AccountRegistrationRequest, GoogleLogin, EmailVerificationCode
 from app.storage import get_object, put_object
 
 MAX_TESTCASE_BYTES = 20 * 1024 * 1024
+
+
+def ensure_testcase_limit(current_count: int, additions: int) -> None:
+    if current_count + additions > settings.max_testcases_per_problem:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Bài tối đa {settings.max_testcases_per_problem} testcase.",
+        )
 TESTCASE_PREVIEW_BYTES = 100 * 1024
 MAX_PROFILE_IMAGE_BYTES = 2 * 1024 * 1024
+MAX_QUEUED_SUBMISSIONS_PER_USER = 5
+MAX_FAILED_LOGINS_PER_IP = 30
+MAX_FAILED_LOGINS_PER_ACCOUNT = 10
+MAX_JOB_ATTEMPTS = 3
 
 settings = get_settings()
 app = FastAPI(title="Online Judge API", version="0.1.0")
@@ -91,10 +110,15 @@ def get_current_user(db: Session, username: str) -> User:
     return user
 
 
-def current_user(request: Request, db: Session = Depends(get_db), username: str = Depends(require_user)) -> User:
+def current_user(request: Request, db: Session = Depends(get_db),
+                 token: tuple[str, int] = Depends(require_user)) -> User:
+    username, token_version = token
     user = get_current_user(db, username)
-    if user.must_change_password and request.url.path not in {"/api/auth/me", "/api/settings/password"}:
+    if user.token_version != token_version:
+        raise HTTPException(status_code=401, detail="Phiên đăng nhập đã bị thu hồi. Hãy đăng nhập lại.")
+    if user.must_change_password and request.url.path not in {"/api/auth/me", "/api/auth/logout", "/api/settings/password"}:
         raise HTTPException(status_code=403, detail="Bạn phải đổi mật khẩu tạm trước khi tiếp tục.")
+    profile_extra.touch(db, user)
     return user
 
 
@@ -105,7 +129,11 @@ def require_admin(user: User = Depends(current_user)) -> User:
 
 
 def can_view(user: User, problem: Problem, db: Session) -> bool:
-    if is_admin(user) or problem.owner_id == user.id or problem.visibility == "public":
+    if is_admin(user) or problem.owner_id == user.id:
+        return True
+    if problem.available_from and contests.utc(problem.available_from) > datetime.now(timezone.utc):
+        return False
+    if problem.visibility == "public":
         return True
     if problem.visibility == "private":
         return False
@@ -117,8 +145,18 @@ def can_view(user: User, problem: Problem, db: Session) -> bool:
     return False
 
 
+def problem_visibility_filter(user: User):
+    return profile_extra.visible(user, is_admin(user))
+
+
 def can_submit(user: User, problem: Problem, db: Session) -> bool:
     return can_view(user, problem, db)
+
+
+def has_solved(db: Session, user: User, problem_id: int) -> bool:
+    return db.scalar(select(Submission.id).where(
+        Submission.user_id == user.id, Submission.problem_id == problem_id,
+        Submission.verdict == "AC").limit(1)) is not None
 
 
 def image_storage_dir(kind: str) -> Path:
@@ -129,12 +167,7 @@ def image_storage_dir(kind: str) -> Path:
     return path
 
 
-async def normalized_webp(file: UploadFile, *, max_width: int, quality: int) -> bytes:
-    content = await file.read(MAX_PROFILE_IMAGE_BYTES + 1)
-    if not content:
-        raise HTTPException(status_code=400, detail="File ảnh đang trống.")
-    if len(content) > MAX_PROFILE_IMAGE_BYTES:
-        raise HTTPException(status_code=413, detail="Ảnh tải lên tối đa 2 MB.")
+def _convert_image(content: bytes, max_width: int, quality: int) -> bytes:
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
@@ -152,6 +185,15 @@ async def normalized_webp(file: UploadFile, *, max_width: int, quality: int) -> 
     except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError,
             Image.DecompressionBombWarning) as exc:
         raise HTTPException(status_code=415, detail="Không đọc được ảnh. Hãy chọn file ảnh PNG, JPEG, WebP hoặc định dạng raster hợp lệ.") from exc
+
+
+async def normalized_webp(file: UploadFile, *, max_width: int, quality: int) -> bytes:
+    content = await file.read(MAX_PROFILE_IMAGE_BYTES + 1)
+    if not content:
+        raise HTTPException(status_code=400, detail="File ảnh đang trống.")
+    if len(content) > MAX_PROFILE_IMAGE_BYTES:
+        raise HTTPException(status_code=413, detail="Ảnh tải lên tối đa 2 MB.")
+    return await run_in_threadpool(_convert_image, content, max_width, quality)
 
 
 def save_image_asset(kind: str, content: bytes) -> str:
@@ -230,24 +272,20 @@ def refresh_problem_point_gains(db: Session, problem_id: int):
                 - old_public_totals.get(key, 0.0) + new_public_totals.get(key, 0.0))
 
 
-def profile_payload(user: User, db: Session, include_private: bool = True) -> dict:
-    visible_condition = or_(Problem.visibility == "public", Problem.owner_id == user.id,
-        Problem.group_id.in_(select(GroupMember.group_id).where(GroupMember.user_id == user.id))) \
-        if include_private else Problem.visibility == "public"
+def profile_payload(user: User, db: Session, include_private: bool = True, viewer: User | None = None) -> dict:
+    visible_condition = problem_visibility_filter(user) if include_private else Problem.visibility == "public"
     visible_problem_ids = select(Problem.id).where(visible_condition)
-    total_submissions = db.scalar(select(func.count(Submission.id)).where(
-        Submission.user_id == user.id, Submission.problem_id.in_(visible_problem_ids))) or 0
-    accepted = db.scalar(select(func.count(Submission.id)).where(
-        Submission.user_id == user.id, Submission.verdict == "AC", Submission.problem_id.in_(visible_problem_ids))) or 0
-    solved = db.scalar(select(func.count(func.distinct(Submission.problem_id))).where(
-        Submission.user_id == user.id, Submission.verdict == "AC", Submission.problem_id.in_(visible_problem_ids))) or 0
-    best_scores = db.execute(select(Submission.problem_id, func.max(Submission.score)).where(
-        Submission.user_id == user.id, Submission.is_first_ac.is_(True),
-        Submission.problem_id.in_(visible_problem_ids)).group_by(Submission.problem_id)).all()
+    total_submissions, accepted = db.execute(select(
+        func.count(Submission.id), func.count(Submission.id).filter(Submission.verdict == "AC")
+    ).where(Submission.user_id == user.id, Submission.problem_id.in_(visible_problem_ids))).one()
+    best = select(Submission.user_id, Submission.problem_id, func.max(Submission.score).label("score")).where(
+        Submission.verdict == "AC", Submission.problem_id.in_(visible_problem_ids)
+    ).group_by(Submission.user_id, Submission.problem_id).subquery()
+    solved, own_points = db.execute(select(func.count(), func.coalesce(func.sum(best.c.score), 0))
+        .where(best.c.user_id == user.id)).one()
     activity_count = DailyStat.submissions if include_private else DailyStat.public_submissions
-    active_rows = db.scalars(select(DailyStat).where(DailyStat.user_id == user.id,
+    active_dates = db.scalars(select(DailyStat.date).where(DailyStat.user_id == user.id,
         activity_count > 0).order_by(DailyStat.date)).all()
-    active_dates = [row.date for row in active_rows]
     active_set = set(active_dates)
     today = datetime.now(PROFILE_TZ).date()
     if today in active_set:
@@ -267,43 +305,38 @@ def profile_payload(user: User, db: Session, include_private: bool = True) -> di
         longest_streak = max(longest_streak, streak)
         previous = day
 
-    badges = [
-        {"id": "first-ac", "title": "AC đầu tiên", "earned": accepted >= 1},
-        {"id": "solved-10", "title": "Giải 10 bài", "earned": solved >= 10},
-        {"id": "solved-50", "title": "Giải 50 bài", "earned": solved >= 50},
-        {"id": "solved-100", "title": "Giải 100 bài", "earned": solved >= 100},
-        {"id": "streak-7", "title": "Chuỗi 7 ngày", "earned": longest_streak >= 7},
-        {"id": "streak-30", "title": "Chuỗi 30 ngày", "earned": longest_streak >= 30},
-    ]
+    extra = profile_extra.extras(db, user, viewer or user)
     avatar_name = user.avatar_name
     avatar_url = f"/api/assets/avatars/{avatar_name}" if avatar_name else None
-    ratings = db.scalars(select(RatingHistory).where(RatingHistory.user_id == user.id).order_by(RatingHistory.created_at)).all()
-    best_rating = max((row.rating for row in ratings), default=None)
+    ratings = profile_extra.history(db, user.id)
+    badges = profile_badges(solved=solved, streak=longest_streak, submissions=total_submissions,
+        contests=len(ratings), rating=max((row.rating for row in ratings), default=0),
+        blogs=extra["blogs_count"], followers=extra["followers_count"])
+    rating = ratings[-1].rating if ratings else None
+    ranks = rating_ranks()
+    rating_rank = db.scalar(select(ranks.c.rank).where(ranks.c.user_id == user.id)) if rating is not None else None
     rank = 0
-    if best_scores:
-        own_points = sum(float(row[1] or 0) for row in best_scores)
-        totals = db.execute(select(Submission.user_id, Submission.problem_id, func.max(Submission.score))
-            .where(Submission.is_first_ac.is_(True), Submission.problem_id.in_(visible_problem_ids))
-            .group_by(Submission.user_id, Submission.problem_id)).all()
-        points = {}
-        for uid, _pid, value in totals:
-            points[uid] = points.get(uid, 0.0) + float(value or 0)
-        rank = 1 + sum(value > own_points for value in points.values())
+    if solved:
+        higher = select(best.c.user_id).group_by(best.c.user_id).having(func.sum(best.c.score) > own_points)
+        rank = 1 + db.scalar(select(func.count()).select_from(higher.subquery()))
     return {"display_name": user.display_name or user.username,
             "username": user.username,
             "email": (user.email or None) if include_private else None,
-            "bio": user.bio, "avatar_url": avatar_url,
+            **extra, "bio": user.bio, "avatar_url": avatar_url,
             "solved_problems": solved,
-            "total_points": round(sum(float(row[1] or 0) for row in best_scores), 2),
+            "total_points": round(float(own_points), 2),
             "total_submissions": total_submissions,
             "acceptance_rate": round(accepted * 100 / total_submissions, 1) if total_submissions else 0,
             "activity_days": len(active_dates), "current_streak": current_streak,
             "longest_streak": longest_streak, "badges": badges,
-            "rank": rank, "contests": len(ratings), "rating": best_rating,
+            "rank": rank, "contests": len(ratings), "rating": rating, "rating_rank": rating_rank,
             "min_rating": min((row.rating for row in ratings), default=None),
             "max_rating": max((row.rating for row in ratings), default=None),
             "rating_history": [{"contest_name": row.contest_name, "rating": row.rating,
-                                "created_at": row.created_at} for row in ratings],
+                                "contest_id": row.contest_id, "rank": row.rank,
+                                "delta": row.delta if row.delta is not None else
+                                    (row.rating - ratings[i-1].rating if i else None),
+                                "created_at": row.created_at} for i, row in enumerate(ratings)],
             "total_last_year": sum(row.submissions if include_private else row.public_submissions
                 for row in db.scalars(select(DailyStat).where(DailyStat.user_id == user.id,
                     DailyStat.date >= datetime.now(PROFILE_TZ).date() - timedelta(days=364))).all())}
@@ -314,12 +347,30 @@ def read_profile(db: Session = Depends(get_db), user: User = Depends(current_use
     return profile_payload(user, db)
 
 
+@app.get("/api/leaderboard/members")
+def read_leaderboard(db: Session = Depends(get_db), _viewer: User = Depends(current_user)):
+    totals = leaderboard.points_totals()
+    ratings = latest_ratings()
+    points = func.coalesce(totals.c.value, 0)
+    contributions = (select(BlogPost.author_id, func.sum(BlogPost.score).label("score"))
+        .where(BlogPost.published.is_(True)).group_by(BlogPost.author_id).subquery())
+    rows = db.execute(select(User.username, User.display_name, User.role, ratings.c.rating, totals.c.solved,
+        func.coalesce(contributions.c.score, 0).label("contribution"),
+        points.label("points"), func.rank().over(order_by=points.desc()).label("rank"))
+        .outerjoin(totals, totals.c.user_id == User.id).outerjoin(ratings, ratings.c.user_id == User.id)
+        .outerjoin(contributions, contributions.c.author_id == User.id)
+        .order_by(points.desc(), User.username.collate("NOCASE")))
+    return [{"rank": row.rank, "username": row.username, "display_name": row.display_name or row.username,
+             "is_owner": row.role == "owner", "rating": row.rating if row.rating is not None else 1200,
+             "points": row.points, "contribution": row.contribution, "solved": row.solved or 0} for row in rows]
+
+
 @app.get("/api/users/{username}/profile")
 def read_public_profile(username: str, db: Session = Depends(get_db), _viewer: User = Depends(current_user)):
     user = db.scalar(select(User).where(User.username == username))
     if not user:
         raise HTTPException(status_code=404, detail="Không tìm thấy người dùng.")
-    return profile_payload(user, db, include_private=user.id == _viewer.id)
+    return profile_payload(user, db, include_private=user.id == _viewer.id, viewer=_viewer)
 
 
 @app.get("/api/settings")
@@ -338,6 +389,7 @@ def update_profile(data: ProfileUpdate, db: Session = Depends(get_db), user: Use
         raise HTTPException(status_code=422, detail="Tên hiển thị không được để trống.")
     if email and ("@" not in email or len(email) > 254):
         raise HTTPException(status_code=422, detail="Email chưa đúng định dạng.")
+    profile_extra.update_fields(user, data)
     user.display_name, user.bio = display_name, data.bio.strip()
     if email.lower() != (user.email or "").lower():
         if email:
@@ -349,22 +401,25 @@ def update_profile(data: ProfileUpdate, db: Session = Depends(get_db), user: Use
         user.email = email
         user.email_verified_at = None
     db.commit()
-    return {"display_name": display_name, "email": email or None, "bio": data.bio.strip()}
+    return {**profile_extra.fields(user), "display_name": display_name, "email": email or None, "bio": data.bio.strip()}
 
 
 @app.patch("/api/settings/password")
-def update_password(data: PasswordUpdate, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def update_password(data: PasswordUpdate, response: Response, db: Session = Depends(get_db),
+                    user: User = Depends(current_user)):
     valid = (password_matches(data.current_password, user.password_hash) if user.password_hash else
-             (user.role == "owner" and hmac.compare_digest(data.current_password, settings.admin_password)))
+             (user.role == "owner" and hmac.compare_digest(data.current_password.encode(), settings.admin_password.encode())))
     if not valid:
         raise HTTPException(status_code=400, detail="Mật khẩu hiện tại không chính xác.")
     if data.current_password == data.new_password:
         raise HTTPException(status_code=422, detail="Mật khẩu mới phải khác mật khẩu hiện tại.")
     user.password_hash = password_hash(data.new_password)
     user.must_change_password = False
+    user.token_version += 1
     if user.role == "owner":
         write_setting(db, "owner_password_hash", user.password_hash)
     db.commit()
+    set_session(response, user)
     return {"message": "Đã đổi mật khẩu."}
 
 
@@ -536,18 +591,32 @@ def download_backup(_owner=Depends(require_admin)):
 
 
 @app.post("/api/auth/login")
-def login(data: LoginRequest, response: Response, db: Session = Depends(get_db)):
+def login(data: LoginRequest, response: Response, request: Request, db: Session = Depends(get_db)):
     identifier = (data.identifier or data.username or "").strip().lower()
+    client_ip = request.headers.get("x-real-ip") or (request.client.host if request.client else "unknown")
+    ip_key, account_key = f"login:ip:{client_ip}", f"login:account:{identifier}"
+    check_rate_limit(ip_key, MAX_FAILED_LOGINS_PER_IP, 60, "Quá nhiều lần đăng nhập sai. Hãy thử lại sau một phút.")
+    check_rate_limit(account_key, MAX_FAILED_LOGINS_PER_ACCOUNT, 60,
+                     "Tài khoản đăng nhập sai quá nhiều lần. Hãy thử lại sau một phút.")
     user = db.scalar(select(User).where(func.lower(User.username) == identifier))
     if not user and "@" in identifier:
         user = db.scalar(select(User).where(func.lower(User.email) == identifier))
     if not user:
+        record_rate_limit(ip_key, MAX_FAILED_LOGINS_PER_IP, 60,
+                          "Quá nhiều lần đăng nhập sai. Hãy thử lại sau một phút.")
+        record_rate_limit(account_key, MAX_FAILED_LOGINS_PER_ACCOUNT, 60,
+                          "Tài khoản đăng nhập sai quá nhiều lần. Hãy thử lại sau một phút.")
         raise HTTPException(status_code=401, detail="Tên đăng nhập hoặc mật khẩu không chính xác.")
     stored_hash = user.password_hash
     valid = password_matches(data.password, stored_hash) if stored_hash else (
-        user.username == "owner" and bool(settings.admin_password) and hmac.compare_digest(data.password, settings.admin_password))
+        user.username == "owner" and bool(settings.admin_password) and hmac.compare_digest(data.password.encode(), settings.admin_password.encode()))
     if not valid:
+        record_rate_limit(ip_key, MAX_FAILED_LOGINS_PER_IP, 60,
+                          "Quá nhiều lần đăng nhập sai. Hãy thử lại sau một phút.")
+        record_rate_limit(account_key, MAX_FAILED_LOGINS_PER_ACCOUNT, 60,
+                          "Tài khoản đăng nhập sai quá nhiều lần. Hãy thử lại sau một phút.")
         raise HTTPException(status_code=401, detail="Tên đăng nhập hoặc mật khẩu không chính xác.")
+    clear_rate_limit(account_key)
     set_session(response, user)
     return {"username": user.username, "display_name": user.display_name or user.username,
             "must_change_password": user.must_change_password}
@@ -563,7 +632,9 @@ def auth_me(user: User = Depends(current_user)):
 
 
 @app.post("/api/auth/logout", status_code=204)
-def auth_logout(response: Response):
+def auth_logout(response: Response, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    user.token_version += 1
+    db.commit()
     response.delete_cookie("pandacode_session", path="/", httponly=True, samesite="lax")
 
 
@@ -576,19 +647,25 @@ def register(data: AccountRegistrationRequest, request: Request, db: Session = D
 
 
 @app.post("/api/auth/verify-email")
-def request_email_verification(user: User = Depends(current_user)):
+def request_email_verification(request: Request, user: User = Depends(current_user)):
     if not user.email:
         raise HTTPException(status_code=422, detail="Hãy thêm email trong hồ sơ trước.")
     if user.email_verified_at:
         return {"message": "Email đã được xác thực."}
+    client_ip = request.headers.get("x-real-ip") or (request.client.host if request.client else "unknown")
+    consume_rate_limit(f"otp:send:ip:{client_ip}", 20, 3600,
+                       "Yêu cầu gửi OTP từ địa chỉ này quá nhiều. Hãy thử lại sau một giờ.")
     delivered = start_email_verification(user.email, user)
     return {"message": "Mã xác nhận đã được gửi. Mã có hiệu lực trong 5 phút.",
             "delivery": "email" if delivered else "development"}
 
 
 @app.post("/api/auth/verify-email/confirm")
-def verify_existing_email(data: EmailVerificationCode, response: Response,
+def verify_existing_email(data: EmailVerificationCode, response: Response, request: Request,
                           db: Session = Depends(get_db), user: User = Depends(current_user)):
+    client_ip = request.headers.get("x-real-ip") or (request.client.host if request.client else "unknown")
+    consume_rate_limit(f"otp:confirm:ip:{client_ip}", 50, 3600,
+                       "Yêu cầu xác nhận OTP từ địa chỉ này quá nhiều. Hãy thử lại sau một giờ.")
     verified_user = confirm_email_verification(data.email, data.code, user, db)
     set_session(response, verified_user)
     return {"email": verified_user.email, "is_admin": is_admin(verified_user)}
@@ -627,10 +704,15 @@ def group_payload(group: Group, user: User, db: Session) -> dict:
 
 @app.get("/api/groups")
 def list_groups(db: Session = Depends(get_db), user: User = Depends(current_user)):
-    query = select(Group).order_by(Group.name.collate("NOCASE"), Group.id)
+    counts = select(GroupMember.group_id, func.count().label("n")).group_by(GroupMember.group_id).subquery()
+    query = (select(Group, User.username, GroupMember.role, counts.c.n)
+        .join(User, User.id == Group.owner_id)
+        .outerjoin(GroupMember, (GroupMember.group_id == Group.id) & (GroupMember.user_id == user.id))
+        .outerjoin(counts, counts.c.group_id == Group.id).order_by(Group.name.collate("NOCASE"), Group.id))
     if not is_admin(user):
-        query = query.join(GroupMember).where(GroupMember.user_id == user.id)
-    return [group_payload(group, user, db) for group in db.scalars(query).all()]
+        query = query.where(GroupMember.user_id == user.id)
+    return [{"id": g.id, "name": g.name, "owner_id": g.owner_id, "owner_username": name,
+             "role": role, "member_count": n or 0} for g, name, role, n in db.execute(query)]
 
 
 @app.post("/api/groups", status_code=201)
@@ -660,15 +742,13 @@ def get_visible_group(group_id: int, user: User, db: Session) -> Group:
 def read_group(group_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
     group = get_visible_group(group_id, user, db)
     payload = group_payload(group, user, db)
-    payload["members"] = [{"username": member.username, "display_name": member.display_name,
-                           "role": link.role}
-                          for link in db.scalars(select(GroupMember).where(
-                              GroupMember.group_id == group.id).order_by(GroupMember.role.desc(), GroupMember.user_id)).all()
-                          if (member := db.get(User, link.user_id)) is not None]
+    payload["members"] = [dict(row._mapping) for row in db.execute(
+        select(User.username, User.display_name, GroupMember.role).join(GroupMember, GroupMember.user_id == User.id)
+        .where(GroupMember.group_id == group.id).order_by(GroupMember.role.desc(), GroupMember.user_id))]
     payload["problems"] = [{"slug": problem.slug, "title": problem.title,
                             "visibility": problem.visibility}
                            for problem in db.scalars(select(Problem).where(
-                               Problem.group_id == group.id).order_by(Problem.id)).all()]
+                               Problem.group_id == group.id, problem_visibility_filter(user)).order_by(Problem.id)).all()]
     return payload
 
 
@@ -693,6 +773,8 @@ def delete_group(group_id: int, db: Session = Depends(get_db), user: User = Depe
     group = get_visible_group(group_id, user, db)
     db.query(Problem).filter(Problem.group_id == group.id).update(
         {Problem.visibility: "private", Problem.group_id: None}, synchronize_session=False)
+    if db.scalar(select(contests.Contest.id).where(contests.Contest.group_id == group.id).limit(1)):
+        raise HTTPException(409, "Nhóm đang được sử dụng trong kỳ thi.")
     db.delete(group)
     db.commit()
 
@@ -815,7 +897,7 @@ async def read_pdf_upload(file: UploadFile) -> tuple[bytes, pymupdf.Document]:
     if not content.startswith(b"%PDF-"):
         raise HTTPException(status_code=400, detail="File tải lên không phải PDF hợp lệ")
     try:
-        document = pymupdf.open(stream=content, filetype="pdf")
+        document = await run_in_threadpool(pymupdf.open, stream=content, filetype="pdf")
     except Exception as exc:
         raise HTTPException(status_code=400, detail="Không đọc được PDF (có thể file bị lỗi hoặc đặt mật khẩu)") from exc
     if document.page_count < 1:
@@ -830,11 +912,16 @@ async def read_pdf_upload(file: UploadFile) -> tuple[bytes, pymupdf.Document]:
     return content, document
 
 
+def extract_pdf_text(document: pymupdf.Document) -> str:
+    return "\n\n".join(f"--- Trang {i + 1} ---\n{page.get_text()}"
+                        for i, page in enumerate(document))
+
+
 @app.post("/api/import/pdf/extract", response_model=PdfTextResponse)
 async def extract_pdf(file: UploadFile = File(...), _owner=Depends(require_admin)):
     _, document = await read_pdf_upload(file)
     try:
-        text_content = "\n\n".join(f"--- Trang {i + 1} ---\n{page.get_text()}" for i, page in enumerate(document))
+        text_content = await run_in_threadpool(extract_pdf_text, document)
         text_content = text_content[:180_000]
         return PdfTextResponse(
             filename=file.filename or "document.pdf", page_count=document.page_count,
@@ -1037,8 +1124,7 @@ def list_problems(q: str | None = None, cursor: int | None = Query(default=None,
         words = re.findall(r"[\w]+", q, flags=re.UNICODE)
         if words:
             match = " AND ".join(f'"{word.replace(chr(34), chr(34) * 2)}"' for word in words)
-            matches = db.scalars(text("SELECT rowid FROM problem_fts WHERE problem_fts MATCH :match"),
-                                 {"match": match}).all()
+            matches = text("SELECT rowid FROM problem_fts WHERE problem_fts MATCH :match").bindparams(match=match).columns(Problem.id)
             filters.append(or_(Problem.id.in_(matches), Problem.slug.ilike(f"%{q}%")))
     if tag:
         filters.append(Problem.tags_json.like(f"%{json.dumps(tag, ensure_ascii=False)}%"))
@@ -1046,6 +1132,7 @@ def list_problems(q: str | None = None, cursor: int | None = Query(default=None,
         filters.append(Problem.difficulty.is_(None))
     elif difficulty:
         filters.append(Problem.difficulty == difficulty)
+    filters.append(problem_visibility_filter(user))
     if hide_solved:
         solved_ids = select(Submission.problem_id).where(
             Submission.user_id == user.id, Submission.verdict == "AC").distinct()
@@ -1053,39 +1140,41 @@ def list_problems(q: str | None = None, cursor: int | None = Query(default=None,
 
     totals = select(Submission.problem_id.label("problem_id"),
                     func.count(Submission.id).label("attempts"),
+                    func.count(func.distinct(Submission.user_id)).filter(Submission.verdict == "AC").label("solvers"),
                     func.sum(case((Submission.verdict == "AC", 1), else_=0)).label("accepted"))\
         .group_by(Submission.problem_id).subquery()
     accepted = func.coalesce(totals.c.accepted, 0)
     attempts = func.coalesce(totals.c.attempts, 0)
     fields = {"id": Problem.slug, "slug": Problem.slug, "title": Problem.title,
               "group": Problem.tags_json, "difficulty": Problem.difficulty,
-              "solvers": case((accepted > 0, 1), else_=0),
+              "solvers": func.coalesce(totals.c.solvers, 0),
               "ac_rate": case((attempts > 0, accepted * 100.0 / attempts), else_=0)}
     sort_column = fields[sort]
     sort_column = sort_column.desc() if order == "desc" else sort_column.asc()
-    query = select(Problem, accepted.label("accepted"), attempts.label("attempts"))\
+    query = select(Problem, accepted.label("accepted"), attempts.label("attempts"), fields["solvers"])\
+        .options(selectinload(Problem.testcases))\
         .outerjoin(totals, totals.c.problem_id == Problem.id).where(*filters)
     if page is None and cursor is not None:
         query = query.where(Problem.id > cursor)
-    ordered_rows = db.execute(query.order_by(sort_column, Problem.id.asc())).all()
-    visible_rows = [row for row in ordered_rows if can_view(user, row[0], db)]
     if page is not None:
-        total = len(visible_rows)
+        total = db.scalar(select(func.count(Problem.id)).where(*filters)) or 0
         start = (page - 1) * limit
-        rows = visible_rows[start:start + limit]
+        rows = db.execute(query.order_by(sort_column, Problem.id.asc()).offset(start).limit(limit)).all()
         solved_ids = set(db.scalars(select(Submission.problem_id).where(
-            Submission.user_id == user.id, Submission.verdict == "AC").distinct()).all())
+            Submission.user_id == user.id, Submission.verdict == "AC",
+            Submission.problem_id.in_([row[0].id for row in rows])).distinct()).all())
         items = []
-        for problem, accepted_count, attempt_count in rows:
+        for problem, accepted_count, attempt_count, solvers in rows:
             item = problem_dict(problem, len(problem.testcases))
             item["solved_by_user"] = problem.id in solved_ids
-            item["solvers_count"] = 1 if accepted_count else 0
+            item["solvers_count"] = solvers
             item["submission_count"] = int(attempt_count or 0)
             item["accepted_submissions"] = int(accepted_count or 0)
             item["ac_rate"] = round(float(accepted_count or 0) * 100 / int(attempt_count), 1) if attempt_count else 0
             items.append(item)
         return {"items": items, "total": total, "page": page, "page_size": limit}
-    return [problem_dict(problem, len(problem.testcases)) for problem, _, _ in visible_rows[:limit]]
+    rows = db.execute(query.order_by(sort_column, Problem.id.asc()).limit(limit)).all()
+    return [problem_dict(problem, len(problem.testcases)) for problem, _, _, _ in rows]
 
 
 @app.post("/api/problems", response_model=ProblemResponse, status_code=201)
@@ -1109,11 +1198,74 @@ def create_problem(data: ProblemCreate, db: Session = Depends(get_db), _owner=De
 
 
 @app.get("/api/problems/{slug}", response_model=ProblemResponse)
-def read_problem(slug: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+def read_problem(slug: str, db: Session = Depends(get_db), user: User = Depends(current_user), contest: str | None = None):
     problem = get_problem_or_404(db, slug)
-    if not can_view(user, problem, db):
+    if contest:
+        contests.problem_access(db, contest, problem, user, is_admin(user))
+    elif not can_view(user, problem, db):
         raise HTTPException(status_code=404, detail="Problem not found")
     return problem_dict(problem, len(problem.testcases))
+
+
+@app.get("/api/problems/{slug}/me")
+def read_problem_me(slug: str, db: Session = Depends(get_db), user: User = Depends(current_user), contest: str | None = None):
+    problem = get_problem_or_404(db, slug)
+    filters = [Submission.problem_id == problem.id, Submission.user_id == user.id]
+    if contest:
+        filters.append(Submission.contest_id == contests.problem_access(db, contest, problem, user, is_admin(user)))
+    elif not can_view(user, problem, db):
+        raise HTTPException(status_code=404, detail="Không tìm thấy bài tập.")
+    stats = db.execute(select(
+        func.count(Submission.id),
+        func.coalesce(func.max(Submission.score), 0),
+        func.coalesce(func.max(case((Submission.verdict == "AC", 1), else_=0)), 0),
+    ).where(*filters)).one()
+    last = db.execute(select(Submission.id, Submission.verdict).where(*filters)
+        .order_by(Submission.id.desc()).limit(1)).first()
+    attempts, best_score, accepted = stats
+    return {
+        "username": user.username,
+        "display_name": user.display_name,
+        "status": "accepted" if accepted else "attempted" if attempts else "none",
+        "attempts": attempts,
+        "best_score": best_score,
+        "total_points": problem.total_points,
+        "last_verdict": last.verdict if last else None,
+        "last_submission_id": last.id if last else None,
+    }
+
+
+@app.get("/api/problems/{slug}/solutions")
+def list_accepted_solutions(slug: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    problem = get_problem_or_404(db, slug)
+    if not can_view(user, problem, db):
+        raise HTTPException(status_code=404, detail="Không tìm thấy bài tập.")
+    if not is_admin(user) and not has_solved(db, user, problem.id):
+        raise HTTPException(status_code=403, detail="Giải đúng bài này để xem mã nguồn của những người đã làm.")
+
+    solver_rank = func.row_number().over(
+        partition_by=Submission.user_id,
+        order_by=(case((Submission.time_ms.is_(None), 1), else_=0), Submission.time_ms,
+                  Submission.created_at, Submission.id),
+    ).label("solver_rank")
+    ranked = select(
+        Submission.id.label("submission_id"), User.username, User.display_name,
+        Submission.language, Submission.time_ms, Submission.memory_kb, Submission.created_at,
+        solver_rank,
+    ).join(User, User.id == Submission.user_id).where(
+        Submission.problem_id == problem.id,
+        Submission.verdict == "AC",
+        True if is_admin(user) else contests.released(),
+        Submission.user_id != user.id,
+    ).subquery()
+    rows = db.execute(select(
+        ranked.c.submission_id, ranked.c.username, ranked.c.display_name, ranked.c.language,
+        ranked.c.time_ms, ranked.c.memory_kb, ranked.c.created_at,
+    ).where(ranked.c.solver_rank == 1).order_by(
+        case((ranked.c.time_ms.is_(None), 1), else_=0), ranked.c.time_ms,
+        ranked.c.created_at, ranked.c.submission_id,
+    ).limit(50)).all()
+    return [dict(row._mapping) for row in rows]
 
 
 @app.patch("/api/problems/{slug}", response_model=ProblemResponse)
@@ -1148,6 +1300,8 @@ def delete_problem(slug: str, db: Session = Depends(get_db), _owner=Depends(requ
     problem = get_problem_or_404(db, slug)
     if db.scalar(select(Submission.id).where(Submission.problem_id == problem.id).limit(1)):
         raise HTTPException(status_code=409, detail="Problem has submissions and cannot be deleted")
+    if db.scalar(select(contests.CP.contest_id).where(contests.CP.problem_id == problem.id).limit(1)):
+        raise HTTPException(409, "Hãy bỏ bài khỏi kỳ thi trước khi xóa.")
     db.delete(problem)
     db.commit()
     return Response(status_code=204)
@@ -1187,6 +1341,7 @@ async def upload_testcases(slug: str, archive: UploadFile = File(...), db: Sessi
             pairs.setdefault(int(name[:-4]), {})["out"] = data
     if not pairs or any(set(pair) != {"in", "out"} for pair in pairs.values()):
         raise HTTPException(status_code=400, detail="ZIP must contain matching 1.in/1.out, 2.in/2.out files")
+    ensure_testcase_limit(0, len(pairs))
     if any(sum(len(content) for content in pair.values()) > MAX_TESTCASE_BYTES for pair in pairs.values()):
         raise HTTPException(status_code=413, detail="Mỗi testcase tối đa 20 MB tính cả Input và Output.")
     old_hashes = set()
@@ -1269,6 +1424,8 @@ def download_testcase_file(slug: str, idx: int, field: str = Query(pattern="^(in
 @app.post("/api/problems/{slug}/testcases/manual", status_code=201)
 def create_testcase(slug: str, data: TestcaseCreate, db: Session = Depends(get_db), _owner=Depends(require_admin)):
     problem = get_problem_or_404(db, slug)
+    current_count = db.scalar(select(func.count(Testcase.id)).where(Testcase.problem_id == problem.id)) or 0
+    ensure_testcase_limit(current_count, 1)
     next_idx = (db.scalar(select(Testcase.idx).where(Testcase.problem_id == problem.id).order_by(Testcase.idx.desc()).limit(1)) or 0) + 1
     input_bytes, output_bytes = data.input.encode("utf-8"), data.output.encode("utf-8")
     if len(input_bytes) + len(output_bytes) > MAX_TESTCASE_BYTES:
@@ -1421,8 +1578,7 @@ def apply_generation_run(slug: str, run_id: int, data: ApplyGenerationInput,
     run = db.scalar(select(GenerationRun).where(GenerationRun.id == run_id, GenerationRun.problem_id == problem.id))
     if not run or run.status != "DRAFT":
         raise HTTPException(status_code=409, detail="Lượt sinh chưa sẵn sàng để áp dụng.")
-    if len(problem.testcases) + len(data.tests) > settings.max_testcases_per_problem:
-        raise HTTPException(status_code=422, detail=f"Áp dụng vượt giới hạn {settings.max_testcases_per_problem} testcase cho bài.")
+    ensure_testcase_limit(len(problem.testcases), len(data.tests))
     idx = max((test.idx for test in problem.testcases), default=0) + 1
     additions = []
     for item in data.tests:
@@ -1566,22 +1722,8 @@ def export_problem_zip(slug: str, db: Session = Depends(get_db), _owner=Depends(
 @app.post("/api/problems/{slug}/rejudge")
 def rejudge_problem(slug: str, db: Session = Depends(get_db), _owner=Depends(require_admin)):
     problem = get_problem_or_404(db, slug)
-    submissions = db.scalars(select(Submission).where(Submission.problem_id == problem.id)).all()
-    queued = 0
-    for submission in submissions:
-        job = db.scalar(select(Job).where(Job.submission_id == submission.id))
-        if not job:
-            db.add(Job(submission_id=submission.id, status="QUEUED", locked_at=None))
-        else:
-            job.status, job.locked_at = "QUEUED", None
-        db.query(SubmissionResult).filter(SubmissionResult.submission_id == submission.id).delete()
-        submission.verdict, submission.score = "QUEUED", 0
-        submission.progress_phase, submission.current_test = "QUEUED", 0
-        submission.total_tests = len(problem.testcases)
-        submission.time_ms, submission.memory_kb = None, None
-        queued += 1
-    db.commit()
-    return {"queued_count": queued}
+    contests.lock(db)
+    return contest_scores.requeue(db, Submission.problem_id == problem.id)
 
 
 def parse_problem_zip(content: bytes) -> list[tuple[ProblemCreate, list[tuple[bytes, bytes]]]]:
@@ -1657,6 +1799,8 @@ def parse_problem_zip(content: bytes) -> list[tuple[ProblemCreate, list[tuple[by
         if sorted(pairs) != list(range(1, len(pairs) + 1)):
             raise HTTPException(status_code=422, detail=f"{problem.slug}: chỉ số testcase cần liên tục bắt đầu từ 1")
         testcases = [(pairs[idx]["in"], pairs[idx]["out"]) for idx in sorted(pairs)]
+        if len(testcases) > settings.max_testcases_per_problem:
+            raise HTTPException(status_code=422, detail=f"{problem.slug}: vượt giới hạn {settings.max_testcases_per_problem} testcase.")
         result.append((problem, testcases))
     return result
 
@@ -1711,18 +1855,30 @@ async def import_problem_zip(archive: UploadFile = File(...), db: Session = Depe
 
 @app.post("/api/submissions", status_code=202)
 def create_submission(data: SubmissionCreate, db: Session = Depends(get_db), user: User = Depends(current_user)):
+    contests.lock(db)
     problem = get_problem_or_404(db, data.problem_slug)
-    if not can_submit(user, problem, db):
-        raise HTTPException(status_code=404, detail="Problem not found")
-    if not problem.testcases:
+    contest_id = None
+    if data.contest_slug:
+        contest_id = contests.problem_access(db, data.contest_slug, problem, user, is_admin(user), submitting=True)
+    elif not can_submit(user, problem, db):
+        raise HTTPException(status_code=404, detail="Không tìm thấy bài tập.")
+    test_count = db.scalar(select(func.count()).select_from(Testcase).where(Testcase.problem_id == problem.id))
+    if not test_count:
         raise HTTPException(status_code=409, detail="Problem has no testcases")
-    if db.bind.dialect.name == "sqlite":
-        db.connection().exec_driver_sql("BEGIN IMMEDIATE")
+    recent = select(Submission.id).where(Submission.user_id == user.id,
+        Submission.created_at > datetime.now(timezone.utc) - timedelta(seconds=10)).limit(1)
+    if db.scalar(recent) is not None:
+        raise HTTPException(status_code=429, detail="Bạn chỉ được nộp một bài mỗi 10 giây.")
+    queued_count = db.scalar(select(func.count(Job.id)).join(
+        Submission, Job.submission_id == Submission.id).where(
+            Submission.user_id == user.id, Job.status == "QUEUED")) or 0
+    if queued_count >= MAX_QUEUED_SUBMISSIONS_PER_USER:
+        raise HTTPException(status_code=429, detail="Bạn có quá nhiều bài đang chờ chấm. Hãy đợi một bài hoàn tất.")
     next_attempt = (db.scalar(select(func.count(Submission.id)).where(
         Submission.problem_id == problem.id, Submission.user_id == user.id)) or 0) + 1
-    submission = Submission(problem_id=problem.id, user_id=user.id, attempt_no=next_attempt,
+    submission = Submission(problem_id=problem.id, user_id=user.id, attempt_no=next_attempt, contest_id=contest_id,
                             language=data.language, verdict="QUEUED",
-                            total_tests=len(problem.testcases))
+                            total_tests=test_count)
     submission.code = SubmissionCode(code_gz=gzip.compress(data.code.encode("utf-8")))
     db.add(submission)
     db.flush()
@@ -1733,11 +1889,19 @@ def create_submission(data: SubmissionCreate, db: Session = Depends(get_db), use
 
 @app.get("/api/submissions")
 def list_submissions(cursor: int | None = Query(default=None, ge=0), limit: int = Query(default=50, ge=1, le=100),
-                     problem_slug: str | None = None, verdict: str | None = None,
+                     problem_slug: str | None = None, verdict: str | None = None, contest_slug: str | None = None,
                      language: str | None = None, username: str | None = None,
                      day: date | None = Query(default=None, alias="date"),
                      db: Session = Depends(get_db), user: User = Depends(current_user)):
-    query = select(Submission).join(Problem).order_by(Submission.id.desc())
+    query = (select(Submission, Problem.slug, Problem.title, Problem.total_points, User.username)
+             .join(Problem, Problem.id == Submission.problem_id)
+             .outerjoin(User, User.id == Submission.user_id).order_by(Submission.id.desc()))
+    if not is_admin(user):
+        query = query.where(or_((Submission.contest_id.is_not(None)) & (Submission.user_id == user.id),
+                                problem_visibility_filter(user) & contests.released()))
+    if contest_slug:
+        c = contests.find(db, contest_slug, user, is_admin(user))
+        query = query.where(Submission.contest_id == c.id)
     if cursor is not None:
         query = query.where(Submission.id < cursor)
     if problem_slug:
@@ -1747,21 +1911,20 @@ def list_submissions(cursor: int | None = Query(default=None, ge=0), limit: int 
     if language:
         query = query.where(Submission.language == language)
     if username:
-        query = query.join(User, User.id == Submission.user_id).where(User.username == username)
+        query = query.where(User.username == username)
     if day:
         start = datetime.combine(day, datetime.min.time(), tzinfo=PROFILE_TZ).astimezone(timezone.utc)
         end = start + timedelta(days=1)
         query = query.where(Submission.created_at >= start, Submission.created_at < end)
-    rows = db.scalars(query).all()
-    visible = [s for s in rows if can_view(user, s.problem, db)]
-    return [{"id": s.id, "problem_slug": s.problem.slug, "problem_title": s.problem.title,
-             "username": db.get(User, s.user_id).username if db.get(User, s.user_id) else "unknown",
+    rows = db.execute(query.limit(limit)).all()
+    return [{"id": s.id, "problem_slug": slug, "problem_title": title,
+             "username": name if name is not None else "unknown",
              "attempt_no": s.attempt_no, "language": s.language, "verdict": s.verdict, "score": s.score,
              "passed_tests": s.passed_tests, "total_tests": s.total_tests,
              "is_first_ac": s.is_first_ac,
-             "total_points": s.problem.total_points,
+             "total_points": points,
              "time_ms": s.time_ms, "memory_kb": s.memory_kb, "created_at": s.created_at}
-            for s in visible[:limit]]
+            for s, slug, title, points, name in rows]
 
 
 @app.get("/api/submissions/{submission_id}")
@@ -1770,12 +1933,15 @@ def read_submission(submission_id: int, include_code: bool = False, db: Session 
     s = db.get(Submission, submission_id)
     if not s:
         raise HTTPException(status_code=404, detail="Submission not found")
-    if not can_view(user, s.problem, db):
+    if not contests.submission_visible(db, s, user, is_admin(user), can_view):
         raise HTTPException(status_code=404, detail="Submission not found")
     if include_code and s.user_id != user.id and not is_admin(user):
-        raise HTTPException(status_code=403, detail="Bạn chỉ được xem mã nguồn bài nộp của mình.")
+        if s.verdict != "AC" or not has_solved(db, user, s.problem_id):
+            raise HTTPException(status_code=403, detail="Giải đúng bài này để xem mã nguồn của người khác.")
+    can_see_logs = s.user_id == user.id or is_admin(user)
     owner = db.get(User, s.user_id)
     result = {"id": s.id, "problem_slug": s.problem.slug, "problem_title": s.problem.title,
+              "contest_slug": db.get(contests.Contest, s.contest_id).slug if s.contest_id else None,
               "username": owner.username if owner else "unknown", "attempt_no": s.attempt_no,
               "language": s.language, "verdict": s.verdict,
               "score": s.score, "total_points": s.problem.total_points,
@@ -1785,7 +1951,7 @@ def read_submission(submission_id: int, include_code: bool = False, db: Session 
               "progress_phase": s.progress_phase, "current_test": s.current_test, "total_tests": s.total_tests,
               "created_at": s.created_at,
               "results": [{"test_idx": r.test_idx, "verdict": r.verdict, "time_ms": r.time_ms,
-                           "memory_kb": r.memory_kb, "log": r.log,
+                           "memory_kb": r.memory_kb, "log": r.log if can_see_logs else "",
                            "score": 1 if r.verdict == "AC" else 0,
                            "max_score": 1,
                            "sample_input": r.sample_input, "sample_expected": r.sample_expected,
@@ -1799,7 +1965,7 @@ def read_submission(submission_id: int, include_code: bool = False, db: Session 
 @app.get("/api/submissions/{submission_id}/attempts")
 def submission_attempts(submission_id: int, db: Session = Depends(get_db), user: User = Depends(current_user)):
     selected = db.get(Submission, submission_id)
-    if not selected:
+    if not selected or not contests.submission_visible(db, selected, user, is_admin(user), can_view):
         raise HTTPException(status_code=404, detail="Không tìm thấy bài nộp.")
     if selected.user_id != user.id and not is_admin(user):
         raise HTTPException(status_code=403, detail="Bạn không có quyền xem các lần nộp này.")
@@ -1813,18 +1979,56 @@ def require_judge_header(authorization: str | None = Header(default=None)):
     require_judge(authorization)
 
 
+app.include_router(profile_extra.build_router(current_user, is_admin, can_view))
+app.include_router(leaderboard.build_router(current_user, require_admin, can_view, is_admin))
+app.include_router(contests.build_router(current_user, require_admin, can_view, is_admin))
+app.include_router(runs.build_router(current_user, require_admin, can_view, is_admin))
+app.include_router(blog.build_router(current_user, require_admin, can_view, is_admin))
+app.include_router(discussion.build_router(current_user, require_admin, can_view, is_admin))
+
+
+def close_failed_job(db: Session, job: Job, message: str = "Judge worker failed after 3 attempts.") -> None:
+    job.status, job.locked_at = "FAILED", None
+    if job.job_type == "run":
+        runs.fail_run(db, job, retry=False)
+        return
+    if job.job_type == "generate":
+        run = db.get(GenerationRun, job.generation_run_id) if job.generation_run_id else None
+        if run:
+            run.status, run.error, run.tests_json = "FAILED", message[:2000], "[]"
+        return
+    submission = db.get(Submission, job.submission_id) if job.submission_id else None
+    if submission:
+        submission.verdict, submission.score = "SE", 0
+        submission.progress_phase = "DONE"
+        record_daily_submission(db, submission, "SE", 0)
+        refresh_problem_point_gains(db, submission.problem_id)
+
+
 @app.post("/api/internal/jobs/claim")
 def claim_job(db: Session = Depends(get_db), _judge=Depends(require_judge_header)):
     now = datetime.now(timezone.utc)
     # BEGIN IMMEDIATE serializes claims so two workers cannot lease the same job.
     if db.bind.dialect.name == "sqlite":
         db.connection().exec_driver_sql("BEGIN IMMEDIATE")
-    job = db.scalar(select(Job).where(or_(Job.status == "QUEUED", (Job.status == "RUNNING") & (Job.locked_at < now - timedelta(minutes=5))))
+    stale_before = now - timedelta(minutes=5)
+    exhausted = db.scalar(select(Job).where(Job.attempts >= MAX_JOB_ATTEMPTS,
+        or_(Job.status == "QUEUED", (Job.status == "RUNNING") & (Job.locked_at < stale_before)))
+        .order_by(Job.id).limit(1))
+    if exhausted:
+        close_failed_job(db, exhausted)
+        db.commit()
+        return {"job": None}
+    job = db.scalar(select(Job).where(Job.attempts < MAX_JOB_ATTEMPTS,
+                    or_(Job.status == "QUEUED", (Job.status == "RUNNING") & (Job.locked_at < stale_before)))
                     .order_by(Job.id).limit(1))
     if not job:
         db.commit()
         return {"job": None}
     job.status, job.locked_at = "RUNNING", now
+    job.attempts += 1
+    if job.job_type == "run":
+        return runs.claim_run(db, job)
     if job.job_type == "generate":
         run = db.get(GenerationRun, job.generation_run_id)
         if not run:
@@ -1891,6 +2095,24 @@ def report_generation_result(job_id: int, data: GenerationJobResult,
     return {"job_id": job.id, "run_id": run.id, "status": run.status}
 
 
+@app.post("/api/internal/jobs/{job_id}/failure")
+def report_job_failure(job_id: int, data: JobFailureInput, db: Session = Depends(get_db),
+                       _judge=Depends(require_judge_header)):
+    job = db.get(Job, job_id)
+    if not job or job.status != "RUNNING":
+        raise HTTPException(status_code=404, detail="Running job not found")
+    if job.attempts >= MAX_JOB_ATTEMPTS:
+        close_failed_job(db, job, data.error or "Judge worker failed after 3 attempts.")
+        status = "FAILED"
+    else:
+        job.status, job.locked_at = "QUEUED", None
+        if job.job_type == "run":
+            runs.fail_run(db, job, retry=True)
+        status = "RETRYING"
+    db.commit()
+    return {"job_id": job.id, "attempts": job.attempts, "status": status}
+
+
 @app.get("/api/internal/testcases/{digest}")
 def download_testcase(digest: str, _judge=Depends(require_judge_header)):
     content = get_object(digest)
@@ -1906,7 +2128,7 @@ def store_test_result(db: Session, submission_id: int, item, is_sample: bool):
         row = SubmissionResult(submission_id=submission_id, test_idx=item.test_idx)
         db.add(row)
     row.verdict, row.time_ms, row.memory_kb = item.verdict, item.time_ms, item.memory_kb
-    row.log = item.log[:4096]
+    row.log = item.log[:4096] if is_sample or item.verdict == "CE" else ""
     row.sample_input = item.sample_input if is_sample else None
     row.sample_expected = item.sample_expected if is_sample else None
     row.sample_actual = item.sample_actual if is_sample else None
@@ -1942,6 +2164,8 @@ def report_result(job_id: int, data: JudgeResultInput, db: Session = Depends(get
     job = db.get(Job, job_id)
     if not job or job.status != "RUNNING":
         raise HTTPException(status_code=404, detail="Running job not found")
+    if job.job_type != "submission":
+        raise HTTPException(409, "Đây không phải tác vụ chấm bài.")
     submission = db.get(Submission, job.submission_id)
     if len(data.results) > 10000:
         raise HTTPException(status_code=413, detail="Too many test results")
@@ -1979,6 +2203,8 @@ def report_result(job_id: int, data: JudgeResultInput, db: Session = Depends(get
     submission.progress_phase, submission.current_test = "DONE", submission.total_tests
     job.status = "DONE"
     db.commit()
+    if submission.contest_id:
+        contest_scores.invalidate()
     return {"job_id": job.id, "submission_id": submission.id, "verdict": submission.verdict,
             "passed_tests": submission.passed_tests, "total_tests": submission.total_tests,
             "is_first_ac": submission.is_first_ac}

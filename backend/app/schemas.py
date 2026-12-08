@@ -62,6 +62,9 @@ class GroupMemberAdd(BaseModel):
 
 
 class ProfileUpdate(BaseModel):
+    country: str | None = None
+    school: str | None = None
+    organization: str | None = None
     display_name: str = Field(min_length=1, max_length=80)
     email: str = Field(default="", max_length=254)
     bio: str = Field(default="", max_length=1000)
@@ -245,6 +248,7 @@ class ProblemResponse(BaseModel):
 
 
 class SubmissionCreate(BaseModel):
+    contest_slug: str | None = None
     problem_slug: str
     language: Literal["cpp17", "python3", "java"]
     code: str = Field(min_length=1, max_length=1_000_000)
@@ -266,6 +270,10 @@ class JobProgressInput(BaseModel):
     phase: Literal["COMPILING", "TESTING"]
     current_test: int = Field(default=0, ge=0)
     test_result: TestResultInput | None = None
+
+
+class JobFailureInput(BaseModel):
+    error: str = Field(default="", max_length=2000)
 
 
 class JudgeResultInput(BaseModel):

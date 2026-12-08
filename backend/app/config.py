@@ -1,7 +1,7 @@
 from functools import lru_cache
 from pathlib import Path
 
-from pydantic import AliasChoices, Field
+from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -31,6 +31,13 @@ class Settings(BaseSettings):
     max_pdf_pages: int = 50
     anthropic_api_key: str = ""
     anthropic_model: str = "claude-sonnet-4-6"
+
+    @field_validator("auth_secret", "judge_secret")
+    @classmethod
+    def reject_placeholder_secrets(cls, value: str) -> str:
+        if value.strip().lower().startswith("replace-with"):
+            raise ValueError("Secrets must be replaced with unique, private values before startup.")
+        return value
 
 
 @lru_cache

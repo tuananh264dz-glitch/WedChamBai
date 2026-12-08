@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Check, ChevronLeft, ChevronRight, CircleMinus, FileText, Info, Landmark, List, Puzzle, Search, Trophy } from "lucide-react";
-import PageHeading from "../components/PageHeading";
+import { BookOpen, Check, CircleMinus, FileText, Flame, List, Search } from "lucide-react";
+import "./ProblemsPage.css";
 import Loading from "../components/Loading";
-import { getProblemPage, getProblems } from "../lib/api";
+import { getProblemPage } from "../lib/api";
 import type { Problem } from "../lib/types";
 
-const pageSize = 15;
+const pageSize = 25;
+const points = new Intl.NumberFormat("vi-VN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export default function ProblemsPage() {
   const navigate = useNavigate();
@@ -23,30 +24,54 @@ export default function ProblemsPage() {
   const [page, setPage] = useState(0);
   const [sort, setSort] = useState("id");
   const [order, setOrder] = useState<"asc" | "desc">("asc");
-
+  const [hasSolution, setHasSolution] = useState(false);
+  const [showType, setShowType] = useState(false);
+  const [range, setRange] = useState<[number, number] | null>(null);
+  const [appliedRange, setAppliedRange] = useState<[number, number] | null>(null);
   useEffect(() => {
     let active = true;
-    getProblems().then(p => {
-      if (active) setFilterProblems(p);
+    getProblemPage({ q: "", page: 1, limit: 100, sort: "solvers", order: "desc", tag: "", difficulty: "", hideSolved: false }).then(result => {
+      if (active) setFilterProblems(result.items);
     }).catch(e => active && setError(e instanceof Error ? e.message : "Không tải được danh sách bài"));
     return () => { active = false; };
   }, []);
 
+  const serverPage = hasSolution || appliedRange ? 0 : page + 1;
   useEffect(() => {
     let active = true;
     setLoading(true); setError("");
-    getProblemPage({ q: query, page: page + 1, limit: pageSize, sort, order,
+    const params = { q: query, limit: serverPage ? pageSize : 100, sort, order,
       tag: tag === "Tất cả" ? "" : tag,
       difficulty: difficulty === "Tất cả" ? "" : difficulty === "Chưa phân loại" ? "__none__" : difficulty,
-      hideSolved })
-      .then(result => { if (active) { setProblems(result.items); setTotalCount(result.total); } })
-      .catch(e => active && setError(e instanceof Error ? e.message : "Không tải được danh sách bài"))
-      .finally(() => active && setLoading(false));
+      hideSolved };
+    async function load() {
+      const result = await getProblemPage({ ...params, page: serverPage || 1 });
+      if (!active) return;
+      if (serverPage) { setProblems(result.items); setTotalCount(result.total); return; }
+      const matches = result.items;
+      for (let i = 2; active && i <= Math.ceil(result.total / params.limit); i++) {
+        const next = await getProblemPage({ ...params, page: i });
+        matches.push(...next.items);
+      }
+      if (!active) return;
+      const filtered = matches.filter(p => (!hasSolution || p.accepted_submissions) &&
+        (!appliedRange || (p.total_points >= appliedRange[0] && p.total_points <= appliedRange[1])));
+      setProblems(filtered); setTotalCount(filtered.length);
+    }
+    void load().catch(e => { if (active) setError(e instanceof Error ? e.message : "Không tải được danh sách bài"); })
+      .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [query, page, sort, order, tag, difficulty, hideSolved]);
+  }, [query, serverPage, sort, order, tag, difficulty, hideSolved, hasSolution, appliedRange]);
 
   const tags = useMemo(() => ["Tất cả", ...new Set(filterProblems.flatMap(p => p.tags))], [filterProblems]);
-  const rows = problems;
+  const bounds = useMemo(() => {
+    const values = filterProblems.map(p => p.total_points);
+    return { min: Math.min(1, ...values), max: Math.max(5, ...values) };
+  }, [filterProblems]);
+  const [low, high] = range ?? [bounds.min, bounds.max];
+  const percent = (n: number) => 100 * (n - bounds.min) / (bounds.max - bounds.min);
+  const featured = useMemo(() => filterProblems.filter(p => p.solvers_count).slice(0, 7), [filterProblems]);
+  const rows = (hasSolution || appliedRange) ? problems.slice(page * pageSize, (page + 1) * pageSize) : problems;
   const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
   const pageStart = Math.max(0, Math.min(page - 2, totalPages - 6));
 
@@ -59,61 +84,83 @@ export default function ProblemsPage() {
     return <button type="button" className="sort-header" onClick={() => changeSort(field)}>{title} {sort === field && <span>{order === "asc" ? "▲" : "▼"}</span>}</button>;
   }
 
-  function searchProblems() { setPage(0); setQuery(search.trim()); }
+  function searchProblems() {
+    setPage(0); setQuery(search.trim());
+    setAppliedRange(low === bounds.min && high === bounds.max ? null : [low, high]);
+  }
 
-  return <>
-    <PageHeading title="Danh sách bài" />
-    <div className="section-tabs">
-      <span className="section-tab"><Info size={17} /> Trang chủ</span>
-      <span className="section-tab"><Landmark size={17} /> Thành viên</span>
-      <span className="section-tab selected"><Puzzle size={17} fill="currentColor" /> Danh sách bài</span>
-      <span className="section-tab"><Trophy size={17} /> Danh sách kỳ thi</span>
-      <Link className="section-tab" to="/submissions"><List size={17} /> Các bài nộp</Link>
+  return <div className="problem-catalog">
+    <div className="catalog-heading">
+      <h1>Danh sách bài</h1>
+      <span><List size={16} strokeWidth={3} /> Danh sách</span>
     </div>
     <div className="page-grid problems-grid">
       <section>
         <div className="pagination-row">
           <div className="pagination">
-            <button disabled={page === 0} onClick={() => setPage(Math.max(0, page - 1))}><ChevronLeft size={15} /></button>
+            <button aria-label="Trang trước" disabled={page === 0} onClick={() => setPage(page - 1)}>«</button>
             {pageStart > 0 && <span>…</span>}
             {Array.from({ length: Math.min(totalPages, 6) }, (_, i) => pageStart + i).map(i => <button className={page === i ? "current" : ""} key={i} onClick={() => setPage(i)}>{i + 1}</button>)}
             {pageStart + 6 < totalPages && <span>…</span>}
-            <button disabled={page >= totalPages - 1} onClick={() => setPage(Math.min(totalPages - 1, page + 1))}><ChevronRight size={15} /></button>
+            <button aria-label="Trang sau" disabled={page >= totalPages - 1} onClick={() => setPage(page + 1)}>»</button>
           </div>
-          <span className="results-count">{totalCount} bài</span>
         </div>
         {loading ? <Loading /> : error ? <div className="error-card">{error}</div> : <div className="table-scroll">
           <table className="problem-table">
-            <thead><tr><th className="check-column"><Check size={18} /></th><th>{sortHeader("slug", "Mã bài")}</th><th>{sortHeader("title", "Tên bài")}</th><th>{sortHeader("group", "Nhóm")}</th><th>{sortHeader("difficulty", "Độ khó")}</th><th>{sortHeader("solvers", "Số người giải")}</th><th>{sortHeader("ac_rate", "Tỉ lệ AC")}</th><th aria-label="Trạng thái"><FileText size={18} /></th></tr></thead>
+            <colgroup>{["4%", "11%", "43%", "20%", "6%", "6%", "6%", "4%"].map((width, i) => <col key={i} style={{ width }} />)}</colgroup>
+            <thead><tr><th aria-label="Đã giải"><Check size={17} strokeWidth={4} /></th>
+              <th>{sortHeader("slug", "ID")}</th><th>{sortHeader("title", "Bài")}</th>
+              <th>{sortHeader("group", "Nhóm")}</th><th>Điểm</th><th>{sortHeader("ac_rate", "% AC")}</th>
+              <th title="Số bài nộp được chấp nhận"># AC</th><th aria-label="Lời giải"><FileText size={16} /></th></tr></thead>
             <tbody>{rows.map(p => {
               const rate = p.submission_count ? `${(p.ac_rate ?? 0).toLocaleString("vi-VN", { maximumFractionDigits: 1 })}%` : "—";
               return <tr key={p.id}>
                 <td className="check-column">{p.solved_by_user && <span className="solved-mark"><Check size={13} /></span>}</td>
                 <td><Link to={`/problem/${p.slug}`} className="problem-id">{p.slug}</Link></td>
-                <td className="problem-title-cell"><Link to={`/problem/${p.slug}`}>{p.title}</Link><div className="mobile-meta">{p.tags.join(" · ") || "Bài tập"}</div></td>
+                <td className="problem-title-cell"><Link to={`/problem/${p.slug}`}>{p.title}</Link>
+                  {showType && <small>{[p.difficulty, ...p.tags.slice(1)].filter(Boolean).join(" · ") || "Chưa phân loại"}</small>}
+                  <div className="mobile-meta">{p.tags[0] ?? "Bài tập"} · {points.format(p.total_points)} điểm</div>
+                </td>
                 <td>{p.tags[0] ?? "Chưa phân loại"}</td>
-                <td>{p.difficulty ?? "Chưa phân loại"}</td>
-                <td>{p.solvers_count ?? 0}</td><td>{rate}</td>
-                <td><CircleMinus className="deactivated" size={17} fill="currentColor" /></td>
+                <td>{points.format(p.total_points)}</td>
+                <td>{rate}</td>
+                <td><Link title={`${p.solvers_count ?? 0} người giải`} to={`/submissions?problem=${encodeURIComponent(p.slug)}&verdict=AC`}>{p.accepted_submissions ?? 0}</Link></td>
+                <td>{p.accepted_submissions ? <Link to={`/problem/${p.slug}`} title="Có bài nộp AC"><BookOpen size={15} /></Link> :
+                  <CircleMinus aria-label="Chưa có lời giải AC" size={16} fill="#e51b24" stroke="white" />}</td>
               </tr>;
             })}</tbody>
           </table>
           {rows.length === 0 && <div className="empty-state">Không tìm thấy bài tập phù hợp.</div>}
         </div>}
       </section>
-      <aside className="filter-card">
-        <div className="card-title">Tìm kiếm bài tập <Search size={20} /></div>
+      <aside className="catalog-side">
+        <section className="filter-card">
+        <div className="card-title">Tìm kiếm bài tập <Search size={20} strokeWidth={3} /></div>
         <div className="filter-content">
-          <div className="search-line"><input value={search} onChange={e => setSearch(e.target.value)} onKeyDown={e => e.key === "Enter" && searchProblems()} placeholder="Tìm bài..." /><button aria-label="Tìm kiếm" onClick={searchProblems}><Search size={18} /></button></div>
+          <div className="search-line"><input aria-label="Tìm bài" value={search} onChange={e => setSearch(e.target.value)} onKeyDown={e => e.key === "Enter" && searchProblems()} placeholder="Tìm bài..." /></div>
           <label className="check-label"><input type="checkbox" checked={hideSolved} onChange={e => { setHideSolved(e.target.checked); setPage(0); }} /> Ẩn các bài đã AC</label>
-          <label className="check-label"><input type="checkbox" /> Có lời giải</label>
-          <label className="check-label"><input type="checkbox" /> Hiện dạng bài</label>
+          <label className="check-label"><input type="checkbox" checked={hasSolution} onChange={e => { setHasSolution(e.target.checked); setPage(0); }} /> Có bài nộp AC</label>
+          <label className="check-label"><input type="checkbox" checked={showType} onChange={e => setShowType(e.target.checked)} /> Hiện dạng bài</label>
           <label className="field-label">Nhóm<select value={tag} onChange={e => { setTag(e.target.value); setPage(0); }}>{tags.map(t => <option key={t}>{t}</option>)}</select></label>
-          <label className="field-label">Độ khó<select value={difficulty} onChange={e => { setDifficulty(e.target.value); setPage(0); }}><option>Tất cả</option>{[...new Set(filterProblems.map(p => p.difficulty).filter(Boolean) as string[])].map(d => <option key={d}>{d}</option>)}<option>Chưa phân loại</option></select></label>
-          <label className="field-label">Khoảng điểm<div className="range-labels"><span>0</span><span>5</span></div><input className="range-input" type="range" min="0" max="5" defaultValue="0" /></label>
-          <div className="filter-buttons"><button className="primary-button" onClick={searchProblems}>Tìm</button><button className="primary-button" onClick={() => { if (problems.length) navigate(`/problem/${problems[Math.floor(Math.random() * problems.length)].slug}`); }}>Ngẫu nhiên</button></div>
+          <label className="field-label">Dạng bài<select value={difficulty} onChange={e => { setDifficulty(e.target.value); setPage(0); }}><option value="Tất cả">Lọc theo dạng...</option>{[...new Set(filterProblems.map(p => p.difficulty).filter(Boolean) as string[])].map(d => <option key={d}>{d}</option>)}<option>Chưa phân loại</option></select></label>
+          <div className="field-label">Khoảng điểm</div>
+          <div className="range-labels"><span>{low}</span><span>{high}</span></div>
+          <div className="catalog-range" style={{ background: `linear-gradient(to right, #ddd ${percent(low)}%, #40b8af ${percent(low)}% ${percent(high)}%, #ddd ${percent(high)}%)` }}>
+            <input aria-label="Điểm thấp nhất" type="range" min={bounds.min} max={bounds.max} step="any" value={low}
+              onChange={e => setRange([Math.min(high, Math.round(+e.target.value * 100) / 100), high])} />
+            <input aria-label="Điểm cao nhất" type="range" min={bounds.min} max={bounds.max} step="any" value={high}
+              onChange={e => setRange([low, Math.max(low, Math.round(+e.target.value * 100) / 100)])} />
+          </div>
+          <div className="filter-buttons"><button className="primary-button" onClick={searchProblems}>Tìm</button>
+            <button className="primary-button" disabled={!problems.length} onClick={() => navigate(`/problem/${problems[Math.floor(Math.random() * problems.length)].slug}`)}>Ngẫu nhiên</button></div>
         </div>
+        </section>
+        <section className="filter-card featured-problems">
+          <div className="card-title">Những bài tập nổi bật <Flame size={19} fill="currentColor" /></div>
+          <ul>{featured.map(item => <li key={item.id}><Link to={`/problem/${item.slug}`}>{item.title}</Link></li>)}</ul>
+          {!featured.length && <p className="muted">Chưa có bài nổi bật.</p>}
+        </section>
       </aside>
     </div>
-  </>;
+  </div>;
 }

@@ -1,0 +1,10 @@
+.run-panel { margin: 12px 0; padding: 12px; border: 1px solid #cbd8cf; border-radius: 6px; min-width: 0; }
+.run-panel summary { cursor: pointer; font-weight: 650; }
+.run-panel label { display: block; margin-top: 12px; }
+.run-panel textarea, .run-panel pre { display: block; box-sizing: border-box; width: 100%; padding: 10px; margin: 6px 0 10px; border: 1px solid #d4dfd8; border-radius: 4px; background: #f7faf8; color: inherit; font: 14px/1.5 monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 320px; overflow: auto; resize: vertical; }
+.my-problem-submissions .compare-choice { display: flex; align-items: center; gap: 7px; border-top: 1px solid #899d902e; }
+.compare-choice input[type=checkbox] { width: 16px; height: 16px; margin: 0; }
+.compare-choice a { flex: 1; display: flex; justify-content: space-between; gap: 5px; padding: 7px 0; font-size: 13px; }
+.my-problem-submissions button { margin-top: 8px; }
+html[data-theme="dark"] .run-panel, html[data-theme="dark"] .run-panel :is(textarea,pre) { border-color: #405346; }
+html[data-theme="dark"] .run-panel :is(textarea,pre) { background: #15231c; color: #e4eee7; }

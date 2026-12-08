@@ -53,8 +53,16 @@ class Backend:
         response = self.client.post(f"/api/internal/jobs/{job_id}/progress", json=payload)
         response.raise_for_status()
 
+    def report_run(self, job_id: int, payload: dict):
+        response = self.client.post(f"/api/internal/jobs/{job_id}/run-result", json=payload)
+        response.raise_for_status()
+
     def report_generation(self, job_id: int, payload: dict):
         response = self.client.post(f"/api/internal/jobs/{job_id}/generation-result", json=payload)
+        response.raise_for_status()
+
+    def fail(self, job_id: int, error: str):
+        response = self.client.post(f"/api/internal/jobs/{job_id}/failure", json={"error": error[:2000]})
         response.raise_for_status()
 
     def testcase(self, digest: str) -> bytes:
@@ -85,7 +93,14 @@ def normalize_output(raw: bytes) -> str:
 
 
 def read_container_file(container, path: str, limit: int = 4096) -> bytes:
-    result = container.exec_run(["/bin/cat", path], demux=False)
+    if limit < 0:
+        raise ValueError("file read limit must be non-negative")
+    quoted_path = shlex.quote(path)
+    shell = f"test -f {quoted_path} && test ! -L {quoted_path} && exec /usr/bin/head -c {limit} -- {quoted_path}"
+    result = container.exec_run(
+        ["/usr/bin/timeout", "-k", "1s", "2s", "/bin/sh", "-lc", shell], demux=False)
+    if result.exit_code != 0:
+        raise RuntimeError(f"Không thể đọc file thường trong sandbox: {path}.")
     output = result.output or b""
     return output[:limit]
 
@@ -160,6 +175,37 @@ class Sandbox:
                 self.container.remove(force=True, v=True)
             except docker.errors.NotFound:
                 pass
+
+    def snapshot_workdir(self) -> bytes:
+        command = ("test -d /tmp/work && test ! -L /tmp/work && cd /tmp/work && "
+                   "/usr/bin/find . -type f -print0 | /bin/tar --create --file=- --null --files-from=-")
+        result = self.container.exec_run(
+            ["/usr/bin/timeout", "-k", "1s", "10s", "/bin/sh", "-lc", command], demux=True)
+        archive, error = result.output or (b"", b"")
+        if result.exit_code != 0:
+            detail = (error or b"").decode("utf-8", errors="replace")[:500]
+            raise RuntimeError(f"Unable to package compiled files: {detail or result.exit_code}")
+        return archive
+
+    def restore_workdir(self, archive: bytes):
+        exec_id = self.docker_client.api.exec_create(
+            self.container.id,
+            ["/usr/bin/timeout", "-k", "1s", "10s", "/bin/tar", "-xf", "-", "-C", "/tmp/work"],
+            stdin=True, stdout=False, stderr=False, user="65534:65534", workdir="/tmp/work",
+        )
+        stream = self.docker_client.api.exec_start(exec_id["Id"], socket=True, tty=False)
+        try:
+            stream._sock.sendall(archive)
+            stream._sock.close()
+        finally:
+            stream.close()
+        deadline = time.monotonic() + 12
+        status = self.docker_client.api.exec_inspect(exec_id["Id"])
+        while status.get("Running") and time.monotonic() < deadline:
+            time.sleep(0.02)
+            status = self.docker_client.api.exec_inspect(exec_id["Id"])
+        if status.get("Running") or status.get("ExitCode") != 0:
+            raise RuntimeError("Unable to copy compiled files into testcase sandbox")
 
     def upload(self, entries: dict[str, bytes]):
         for name, content in entries.items():
@@ -266,9 +312,12 @@ def run_job(job: dict, backend: Backend, job_id: int, docker_client, languages: 
                                      "log": compile_log.decode("utf-8", errors="replace")[:4096]})
             return {"verdict": "CE", "score": 0, "time_ms": compile_ms,
                     "memory_kb": 0, "results": test_results}
+        build_archive = sandbox.snapshot_workdir()
 
-        backend.progress(job_id, {"phase": "TESTING", "current_test": 0})
-        for testcase in testcases:
+    backend.progress(job_id, {"phase": "TESTING", "current_test": 0})
+    for testcase in testcases:
+        with Sandbox(docker_client, language, memory_limit_mb) as sandbox:
+            sandbox.restore_workdir(build_archive)
             idx = int(testcase["idx"])
             sandbox.upload({"case.in": testcase_inputs[idx]})
             run_command = [part.format(java_heap_mb=max(16, int(memory_limit_mb * 0.70)))
@@ -308,7 +357,8 @@ def run_job(job: dict, backend: Backend, job_id: int, docker_client, languages: 
             verdicts.append(verdict)
             test_result = {"test_idx": idx, "verdict": verdict, "time_ms": elapsed_ms,
                            "memory_kb": test_memory_kb,
-                           "log": stderr.decode("utf-8", errors="replace")[:4096]}
+                           "log": stderr.decode("utf-8", errors="replace")[:4096]
+                                  if testcase.get("is_sample") else ""}
             if testcase.get("is_sample"):
                 sample_input = testcase_inputs[idx]
                 sample_expected = expected_outputs[idx]
@@ -337,15 +387,7 @@ MAX_GENERATOR_OUTPUT_BYTES = 64 * 1024 * 1024
 
 
 def bounded_container_file(container, path: str, limit: int) -> bytes:
-    size_result = container.exec_run(["/usr/bin/stat", "-c", "%s", path], demux=False)
-    try:
-        size = int((size_result.output or b"0").strip())
-    except ValueError:
-        raise RuntimeError(f"Không kiểm tra được kích thước file {path} trong sandbox.")
-    if size > limit:
-        raise ValueError(f"Output vượt giới hạn {limit // (1024 * 1024)} MB.")
-    result = container.exec_run(["/usr/bin/head", "-c", str(limit + 1), path], demux=False)
-    content = result.output or b""
+    content = read_container_file(container, path, limit=limit + 1)
     if len(content) > limit:
         raise ValueError(f"Output vượt giới hạn {limit // (1024 * 1024)} MB.")
     return content
@@ -464,6 +506,43 @@ def run_generation_job(job: dict, docker_client, languages: dict) -> dict:
         return {"tests": [], "error": str(exc)[:2000] or "Không thể sinh testcase trong sandbox."}
 
 
+def run_custom(job: dict, docker_client, languages: dict) -> dict:
+    language = languages[job["language"]]
+    limit = 64 * 1024
+    with Sandbox(docker_client, language, 256) as sandbox:
+        sandbox.upload({language["source"]: job["code"].encode()})
+        started = time.monotonic()
+        exit_code, log_bytes = sandbox.compile()
+        if exit_code:
+            return {"attempt": job["attempt"], "verdict": "CE", "stderr": log_bytes.decode(errors="replace"),
+                    "time_ms": int((time.monotonic() - started) * 1000), "memory_kb": 0}
+        sandbox.upload({"case.in": job["input"].encode()})
+        command = [part.format(java_heap_mb=int(256 * 0.70)) for part in language["run"]]
+        started = time.monotonic()
+        result = sandbox.execute_test(command, 2, "/tmp/work/case.in", "/tmp/work/case.actual", "/tmp/work/case.err")
+        elapsed = int((time.monotonic() - started) * 1000)
+
+        def read(name, size):
+            try:
+                return read_container_file(sandbox.container, "/tmp/work/" + name, size)
+            except RuntimeError:
+                return b""
+
+        peak = read("run.memory", 100).strip()
+        memory = min(int(peak) // 1024, 2**31 - 1) if peak.isdigit() else 0
+        stdout = read("case.actual", limit)
+        stderr = read("case.err", limit - len(stdout))
+        code = result.exit_code
+        if code == 124:
+            verdict = "TLE"
+        elif memory > 256 * 1024 or (code in (137, 143) and memory >= 256 * 1024 * 0.9):
+            verdict = "MLE"
+        else:
+            verdict = "OK" if code == 0 else "RE"
+        return {"attempt": job["attempt"], "verdict": verdict, "time_ms": elapsed, "memory_kb": memory,
+                "stdout": stdout.decode(errors="replace"), "stderr": stderr.decode(errors="replace")}
+
+
 def load_languages() -> dict:
     with LANGUAGES_FILE.open("r", encoding="utf-8") as handle:
         return yaml.safe_load(handle)
@@ -477,6 +556,7 @@ def main():
     languages = load_languages()
     log.info("Judge worker connected to backend at %s; languages=%s", BACKEND_URL, ",".join(languages))
     while True:
+        job_id = None
         try:
             job = backend.claim()
             if job is None:
@@ -485,21 +565,32 @@ def main():
             job_id = int(job["job_id"])
             log.info("Claimed %s job %s", job.get("job_type", "submission"), job_id)
             with Heartbeat(backend, job_id):
+                if job.get("job_type") == "run":
+                    backend.report_run(job_id, run_custom(job, docker_client, languages))
+                    continue
                 if job.get("job_type") == "generate":
                     result = ({"tests": [], "error": "Không lấy được dữ liệu generation run."}
                               if job.get("invalid") else run_generation_job(job, docker_client, languages))
+                    if result.get("error"):
+                        backend.fail(job_id, result["error"])
+                    else:
+                        backend.report_generation(job_id, result)
                 else:
                     result = run_job(job, backend, job_id, docker_client, languages)
             if job.get("job_type") == "generate":
-                backend.report_generation(job_id, result)
                 log.info("Finished generation job %s: %s", job_id, "failed" if result.get("error") else "draft ready")
             else:
                 backend.report(job_id, result)
                 log.info("Finished job %s: %s %.2f%%", job_id, result["verdict"], result["score"])
         except KeyboardInterrupt:
             break
-        except Exception:
+        except Exception as exc:
             log.exception("Judge worker iteration failed")
+            if job_id is not None:
+                try:
+                    backend.fail(job_id, str(exc))
+                except Exception:
+                    log.exception("Could not report failure for job %s", job_id)
             time.sleep(POLL_INTERVAL_SECONDS)
 
 

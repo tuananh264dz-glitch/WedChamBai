@@ -1,0 +1,45 @@
+.submission-catalog .catalog-heading nav { display:flex; margin-bottom:-1px; }
+.submission-catalog nav button { display:flex; align-items:center; gap:7px; padding:12px 15px; background:transparent; border:1px solid transparent; border-top:3px solid transparent; color:inherit; font:inherit; cursor:pointer; }
+.submission-catalog nav button[aria-pressed=true] { border-color:#13ae49 var(--edge) var(--panel); background:var(--panel); border-radius:4px 4px 0 0; }
+.submission-catalog nav button:hover { color:var(--link); }
+.submission-columns { display:grid; grid-template-columns:minmax(0,1fr) clamp(250px,20.25%,290px); gap:23px; }
+.submission-columns section { min-width:0; }
+.submission-catalog .submission-list { border-color:var(--edge); }
+.submission-catalog .submission-row { grid-template-columns:90px minmax(0,1fr) auto 81px; min-height:56px; border-color:var(--edge); background:var(--row); }
+.submission-catalog .submission-row:hover { background:var(--stripe); }
+.submission-catalog .score-box { background:#ccc; color:#111; padding:4px 2px; gap:3px; }
+.submission-catalog .score-box b { font:14px/18px Arial,sans-serif; }
+.submission-catalog .score-box span { font:bold 11px/14px Arial,sans-serif; text-align:center; }
+.submission-catalog .score-ac { background:#4ced3c; }
+.submission-catalog .score-ac span { color:#155c12; }
+.submission-catalog .score-wa span { color:#ae0026; }
+.submission-catalog .submission-main { padding:6px 12px 6px 20px; align-self:center; }
+.submission-catalog .submission-row a { color:var(--link); }
+.submission-catalog .submission-title { font-size:17px; line-height:21px; }
+.submission-catalog .submission-sub { display:flex; flex-wrap:wrap; gap:0 5px; color:var(--ink); margin:0; font-size:14px; overflow-wrap:anywhere; }
+.submission-catalog .submission-sub a { color:#008000; font-weight:bold; }
+html[data-theme=dark] .submission-catalog .submission-sub a { color:#81d98b; }
+.submission-catalog .submission-links { gap:4px; padding-right:7px; }
+.submission-catalog .submission-metrics { border-color:var(--edge); font-size:14px; }
+.submission-catalog .field-label { margin:0 0 6px; font-style:italic; }
+.submission-catalog .field-label :is(input,select) { display:block; width:100%; height:34px; padding:5px 8px; margin-top:2px; font:normal 14px Arial,sans-serif; }
+.submission-catalog summary { cursor:pointer; font-size:13px; margin-bottom:7px; }
+.submission-catalog .filter-buttons { display:flex; justify-content:flex-end; }
+.submission-catalog .chart-area { padding:18px 8px 10px; }
+.submission-catalog .pie-chart { width:min(188px,85%); margin:0 auto 15px; }
+@media(max-width:1100px) {
+  .submission-columns { grid-template-columns:1fr; }
+  .submission-columns .catalog-side { grid-template-columns:minmax(0,1fr) minmax(0,1fr); }
+}
+@media(max-width:760px) {
+  .submission-catalog .catalog-heading { align-items:flex-start; flex-direction:column; }
+  .submission-catalog .catalog-heading h1 { font-size:24px; overflow-wrap:anywhere; }
+  .submission-catalog nav button { padding:9px; font-size:13px; }
+  .submission-columns { grid-template-columns:minmax(0,1fr); gap:14px; }
+  .submission-catalog .submission-row { grid-template-columns:68px minmax(0,1fr) 59px; }
+  .submission-catalog .submission-links { display:none; }
+  .submission-catalog .submission-main { padding:6px 7px; }
+  .submission-catalog .submission-title { font-size:14px; white-space:normal; line-height:17px; overflow-wrap:anywhere; }
+  .submission-catalog .submission-sub, .submission-catalog .submission-metrics { font-size:12px; }
+  .submission-catalog .score-box span { font-size:10px; }
+}

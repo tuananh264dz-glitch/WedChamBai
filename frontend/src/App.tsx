@@ -14,6 +14,14 @@ const ProblemsPage = lazy(() => import("./pages/ProblemsPage"));
 const ProfilePage = lazy(() => import("./pages/ProfilePage"));
 const SettingsPage = lazy(() => import("./pages/SettingsPage"));
 const StatsPage = lazy(() => import("./pages/StatsPage"));
+const RankingPage = lazy(() => import("./pages/RankingPage"));
+const ContestsPage = lazy(() => import("./pages/ContestsPage"));
+const ContestPage = lazy(() => import("./pages/ContestPage"));
+const AdminContestsPage = lazy(() => import("./pages/AdminContestsPage"));
+const BlogsPage = lazy(() => import("./pages/BlogsPage"));
+const BlogDetailPage = lazy(() => import("./pages/BlogDetailPage"));
+const BlogEditorPage = lazy(() => import("./pages/BlogEditorPage"));
+const ComparePage = lazy(() => import("./pages/ComparePage"));
 const SubmissionDetailPage = lazy(() => import("./pages/SubmissionDetailPage"));
 const SubmissionsPage = lazy(() => import("./pages/SubmissionsPage"));
 const UsersPage = lazy(() => import("./pages/UsersPage"));
@@ -40,8 +48,18 @@ export default function App() {
     <Route element={<RequireAuth />}>
       <Route index element={<Navigate to="/problems" replace />} />
       <Route path="/problems" element={<ProblemsPage />} />
+      <Route path="/problem/:slug/submit" element={<ProblemDetailPage submit />} />
       <Route path="/problem/:slug" element={<ProblemDetailPage />} />
+      <Route path="/problems/:slug" element={<ProblemDetailPage />} />
       <Route path="/submissions" element={<SubmissionsPage />} />
+      <Route path="/ranking" element={<RankingPage />} />
+      <Route path="/contests" element={<ContestsPage />} />
+      <Route path="/contests/:slug" element={<ContestPage />} />
+      <Route path="/blogs" element={<BlogsPage />} />
+      <Route path="/blogs/new" element={<BlogEditorPage />} />
+      <Route path="/blogs/:id" element={<BlogDetailPage />} />
+      <Route path="/blogs/:id/edit" element={<BlogEditorPage />} />
+      <Route path="/compare" element={<ComparePage />} />
       <Route path="/submissions/:id" element={<SubmissionDetailPage />} />
       <Route path="/users" element={<UsersPage />} />
       <Route path="/groups" element={<GroupsPage />} />
@@ -51,10 +69,10 @@ export default function App() {
       <Route path="/settings" element={<SettingsPage />} />
       <Route path="/stats" element={<StatsPage />} />
       <Route element={<RequireAdmin />}>
+        <Route path="/admin/contests" element={<AdminContestsPage />} />
         <Route path="/admin" element={<AdminPage />} />
         <Route path="/admin/import" element={<ImportPdfPage />} />
       </Route>
-      <Route path="/contests" element={<Placeholder title="Các kỳ thi" />} />
       <Route path="/about" element={<Placeholder title="Về PandaCode" />} />
     </Route>
     <Route path="*" element={<Navigate to={user ? "/problems" : "/login"} replace />} />
