@@ -21,7 +21,6 @@ from sqlalchemy.pool import StaticPool
 from app import main
 from app.database import Base
 from app.models import Job, Problem, Submission, SubmissionCode, Testcase, User
-from app.schemas import JobFailureInput
 
 
 class JobAttemptLimitTests(unittest.TestCase):
@@ -50,6 +49,38 @@ class JobAttemptLimitTests(unittest.TestCase):
         self.db.close()
         self.engine.dispose()
 
+    def check_partial(self, weighted, rule=None):
+        self.problem.weighted_scoring = weighted
+        self.db.add(Testcase(problem_id=self.problem.id, idx=2, weight=3, in_hash="a"*64, out_hash="b"*64))
+        if rule:
+            now = datetime.now(timezone.utc)
+            contest = main.contests.Contest(slug="trial", title="Trial", owner_id=self.user.id,
+                                             start_at=now, end_at=now+timedelta(hours=1), rule=rule)
+            self.db.add(contest)
+            self.db.flush()
+            self.submission.contest_id = contest.id
+        self.db.commit()
+        claim = main.claim_job(self.db)
+        report = main.SubmissionReport(attempt=claim["attempt"], verdict="WA", score=0,
+            results=[{"test_idx": 1, "verdict": "AC"}, {"test_idx": 2, "verdict": "WA"}])
+        main.report_result(claim["job_id"], report, self.db)
+        self.db.refresh(self.submission)
+        self.assertEqual(self.submission.verdict, "WA")
+        self.assertEqual(self.submission.score, 25 if weighted and rule != "icpc" else 0)
+        self.assertIsNotNone(self.job.finished_at)
+
+    def test_weighted_practice(self):
+        self.check_partial(True)
+
+    def test_default_practice(self):
+        self.check_partial(False)
+
+    def test_icpc_ignores_weights(self):
+        self.check_partial(True, "icpc")
+
+    def test_ioi_weights(self):
+        self.check_partial(True, "ioi")
+
     def test_job_schema_tracks_attempt_count(self):
         self.assertTrue(hasattr(Job, "attempts"), "jobs table must persist retry attempts")
 
@@ -60,7 +91,7 @@ class JobAttemptLimitTests(unittest.TestCase):
             self.db.refresh(self.job)
             self.assertEqual(self.job.attempts, attempt)
             result = main.report_job_failure(self.job.id,
-                JobFailureInput(error="temporary judge failure"), self.db)
+                main.FailureReport(attempt=attempt, error="temporary judge failure"), self.db)
             self.assertEqual(result["status"], "FAILED" if attempt == 3 else "RETRYING")
         self.db.refresh(self.job)
         self.db.refresh(self.submission)

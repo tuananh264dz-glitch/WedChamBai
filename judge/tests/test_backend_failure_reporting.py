@@ -32,9 +32,9 @@ class BackendFailureReportingTests(unittest.TestCase):
         backend = Backend.__new__(Backend)
         backend.client = FakeClient()
 
-        backend.fail(42, "sandbox failed")
+        backend.fail(42, "sandbox failed", attempt=2)
 
-        self.assertEqual(backend.client.call, ("/api/internal/jobs/42/failure", {"error": "sandbox failed"}))
+        self.assertEqual(backend.client.call, ("/api/internal/jobs/42/failure", {"error": "sandbox failed", "attempt": 2}))
         self.assertTrue(backend.client.response.checked)
 
 

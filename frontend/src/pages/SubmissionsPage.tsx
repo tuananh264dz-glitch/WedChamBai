@@ -1,3 +1,4 @@
+import { languageLabel, languageNames } from "../lib/types";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { List, UserRound, PieChart, Search } from "lucide-react";
@@ -11,6 +12,11 @@ import type { Submission } from "../lib/types";
 const pageSize = 20;
 
 export default function SubmissionsPage() {
+  const [params] = useSearchParams();
+  return <SubmissionList key={params.toString()} />;
+}
+
+function SubmissionList() {
   const navigate = useNavigate();
   const [searchParams, setParams] = useSearchParams();
   const { user } = useAuth();
@@ -26,26 +32,32 @@ export default function SubmissionsPage() {
   const query = searchParams.get("q") ?? "";
   const [page, setPage] = useState(0);
 
+  const [batch, setBatch] = useState<{ cursor: number; previous: number }>();
+  const [more, setMore] = useState(false);
   useEffect(() => {
     let live = true;
-    setPage(0);
     setLoading(true);
     setError(false);
-    setAll([]);
     const params = new URLSearchParams();
     if (day) params.set("date", day);
     if (username) params.set("username", username);
     if (status && status !== "Tất cả") params.set("verdict", status);
     if (language) params.set("language", language);
-    getSubmissions("&" + params).then(data => { if (live) setAll(data); })
+    if (problem) params.set("problem_slug", problem);
+    if (batch) params.set("cursor", String(batch.cursor));
+    getSubmissions("&" + params).then(data => {
+      if (!live) return;
+      setAll(old => batch ? [...old, ...data] : data);
+      if (batch && data.some(matches)) setPage(Math.floor(batch.previous / pageSize));
+      setMore(data.length === 100);
+    })
       .catch(() => { if (live) setError(true); })
       .finally(() => { if (live) setLoading(false); });
     return () => { live = false; };
-  }, [day, username, status, language]);
+  }, [day, username, status, language, problem, batch, query]);
 
-  const filtered = useMemo(() => all.filter(s =>
-    (!problem || s.problem_slug.includes(problem)) &&
-    (!query || `${s.problem_title ?? ""} ${s.problem_slug}`.toLowerCase().includes(query.toLowerCase()))), [all, problem, query]);
+  function matches(s: Submission) { return !query || `${s.problem_title ?? ""} ${s.problem_slug}`.toLowerCase().includes(query.toLowerCase()); }
+  const filtered = useMemo(() => all.filter(matches), [all, query]);
   const rows = filtered.slice(page * pageSize, (page + 1) * pageSize);
   const counts = useMemo(() => {
     const result: Record<string, number> = {};
@@ -79,17 +91,21 @@ export default function SubmissionsPage() {
           {first + 3 < total && <button aria-label="Trang cuối" onClick={() => setPage(total - 1)}>…</button>}
           <button aria-label="Trang sau" disabled={page >= total - 1} onClick={() => setPage(page + 1)}>»</button>
         </div></div>
-        {error ? <p role="alert">Không tải được bài nộp. Vui lòng thử lại.</p> : loading ? <Loading /> : <div className="submission-list">
+        {error && <p role="alert">Không tải được bài nộp. Vui lòng thử lại.</p>}
+        {loading && !all.length ? <Loading /> : <div className="submission-list">
           {rows.map(s => <article className="submission-row" key={s.id} role="link" tabIndex={0} aria-label={`${s.problem_title ?? s.problem_slug} · ${s.passed_tests}/${s.total_tests} · ${s.verdict}`}
             onClick={() => navigate(`/submissions/${s.id}`)}
             onKeyDown={event => { if (event.key === "Enter" && event.target === event.currentTarget) navigate(`/submissions/${s.id}`); }}>
-            <div className={`score-box score-${s.verdict.toLowerCase()}`}><b>{s.verdict === "CE" || !s.total_tests ? "---" : s.passed_tests + " / " + s.total_tests}</b><span>{s.verdict} | {s.language.startsWith("cpp") ? "C++" + s.language.slice(3) : s.language === "python3" ? "Python 3" : s.language === "java" ? "Java" : s.language}</span></div>
+            <div className={`score-box score-${s.verdict.toLowerCase()}`}><b>{s.verdict === "CE" || !s.total_tests ? "---" : s.passed_tests + " / " + s.total_tests}</b><span>{s.verdict} | {languageLabel(s.language)}</span></div>
             <div className="submission-main"><Link to={`/submissions/${s.id}`} className="submission-title" onClick={event => event.stopPropagation()}>{s.problem_title ?? s.problem_slug}</Link><div className="submission-sub"><Link to={`/user/${s.username ?? "owner"}`} onClick={event => event.stopPropagation()}>{s.username ?? "owner"}</Link><time>{formatSubmissionTime(s.created_at)}</time></div></div>
-            <div className="submission-links"><Link to={`/submissions/${s.id}`} onClick={event => event.stopPropagation()}>xem</Link>{(user?.is_admin || user?.username === s.username) && <> · <Link to={`/submissions/${s.id}?code=true`} onClick={event => event.stopPropagation()}>mã nguồn</Link></>}</div>
+            <div className="submission-links"><Link to={`/submissions/${s.id}`} onClick={event => event.stopPropagation()}>xem</Link>{s.can_view_code && <> · <Link to={`/submissions/${s.id}?code=true`} onClick={event => event.stopPropagation()}>mã nguồn</Link></>}</div>
             <div className="submission-metrics"><b>{s.time_ms == null ? "—" : `${(s.time_ms / 1000).toFixed(2).replace(".", ",")}s`}</b><span>{s.memory_kb == null ? "—" : `${(s.memory_kb / 1024).toFixed(1)} MB`}</span></div>
           </article>)}
           {rows.length === 0 && <div className="empty-state">Chưa có bài nộp phù hợp.</div>}
         </div>}
+        {more && page === total - 1 && <button className="primary-button" disabled={loading} onClick={() => {
+          setBatch({ cursor: all[all.length - 1].id, previous: filtered.length });
+        }}>{loading ? "Đang tải…" : error ? "Tải lại" : "Tải thêm"}</button>}
       </section>
       <aside className="catalog-side">
         <div className="filter-card">
@@ -105,7 +121,7 @@ export default function SubmissionsPage() {
             setParams(params);
           }}>
             <label className="field-label">Trạng thái<select name="verdict" defaultValue={status}><option value="">Lọc theo trạng thái...</option>{["AC", "WA", "TLE", "MLE", "OLE", "RE", "CE", "SE", "QUEUED", "RUNNING"].map(v => <option key={v}>{v}</option>)}</select></label>
-            <label className="field-label">Ngôn ngữ<select name="language" defaultValue={language}><option value="">Lọc theo ngôn ngữ...</option><option value="cpp17">C++17</option><option value="python3">Python 3</option><option value="java">Java</option></select></label>
+            <label className="field-label">Ngôn ngữ<select name="language" defaultValue={language}><option value="">Lọc theo ngôn ngữ...</option>{Object.entries(languageNames).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
             <label className="field-label">Bài tập<input name="problem" defaultValue={problem} placeholder="Lọc theo mã bài..." /></label>
             <details open={!!day || !!query}><summary>Ngày và từ khóa</summary>
               <label className="field-label">Ngày (Hồ Chí Minh)<input type="date" name="date" defaultValue={day} /></label>
@@ -117,7 +133,7 @@ export default function SubmissionsPage() {
         <div className="filter-card"><div className="card-title">Thống kê <PieChart size={19} /></div>
           <div className="chart-area">
             <div className="pie-chart" role="img" aria-label="Tỷ lệ kết quả chấm" title={Object.entries(counts).map(([key,n]) => key + ": " + n).join(" · ")} style={{ background: pieBackground(counts) }} />
-            {loading || error ? "—" : "Tổng: " + filtered.length + (all.length === 100 ? " (trong 100 bài gần nhất)" : "")}
+            {loading || error ? "—" : "Tổng: " + filtered.length + (more ? " (đã tải)" : "")}
           </div>
         </div>
       </aside>

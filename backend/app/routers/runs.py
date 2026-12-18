@@ -93,7 +93,7 @@ def build_router(current_user, require_admin, can_view, is_admin):
 
     @router.post("/api/run", status_code=202)
     def create_run(data: RunInput, user: User = Depends(current_user), db: Session = Depends(get_db)):
-        if data.language not in {"cpp17", "python3", "java"}:
+        if data.language not in {"cpp17", "python3", "java", "c", "csharp"}:
             raise HTTPException(422, "Ngôn ngữ không được hỗ trợ.")
         code = data.code.encode()
         if len(code) > LIMIT or len(data.input.encode()) > LIMIT:

@@ -1,5 +1,7 @@
 from datetime import datetime, timezone
 import re
+from threading import Lock
+from contextlib import contextmanager
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -7,7 +9,8 @@ from pydantic import BaseModel
 from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
-from app import contest_scores, rating
+from app import contest_scores, rating, analysis
+from app.contest_models import VirtualSession, VirtualEntry
 from app.routers import leaderboard
 from app.contest_models import Contest, ContestProblem as CP, Participant
 from app.database import get_db
@@ -37,6 +40,25 @@ def utc(value):
     if value is None:
         return None
     return value.astimezone(timezone.utc) if value.tzinfo else value.replace(tzinfo=timezone.utc)
+
+
+# SQLite retries competing writers with increasing sleeps. Queue bursts in
+# this API process first, retaining BEGIN IMMEDIATE for database correctness.
+_writer = Lock()
+
+
+@contextmanager
+def admission_queue(db):
+    if db.bind.dialect.name != "sqlite":
+        yield
+        return
+    with _writer:
+        try:
+            yield
+        finally:
+            # Release the SQLite write lock even on validation errors.
+            if db.in_transaction():
+                db.rollback()
 
 
 def lock(db):
@@ -73,6 +95,22 @@ def problem_access(db, slug, problem, user, admin, submitting=False):
     if not db.get(CP, (c.id, problem.id)):
         raise HTTPException(403, "Bài tập không thuộc kỳ thi này.")
     return c.id
+
+
+def session_for(db, c, user):
+    return db.scalar(select(VirtualSession).where(VirtualSession.contest_id == c.id,
+                                                 VirtualSession.user_id == user.id))
+
+
+def virtual_submission(db, slug, problem, user, admin):
+    c = find(db, slug, user, admin)
+    session = session_for(db, c, user)
+    now = utcnow()
+    if not session or now < utc(c.end_at) or not utc(session.start_at) <= now < utc(session.end_at):
+        raise HTTPException(403, "Lượt thi ảo chưa bắt đầu hoặc đã hết giờ.")
+    if not db.get(CP, (c.id, problem.id)):
+        raise HTTPException(403, "Bài không thuộc kỳ thi này.")
+    return session
 
 
 def released():
@@ -227,15 +265,16 @@ def build_router(current_user, require_admin, can_view, is_admin):
 
     @router.post("/{slug}/register")
     def register(slug: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
-        lock(db)
-        c = find(db, slug, user, is_admin(user))
-        if utcnow() >= utc(c.end_at):
-            raise HTTPException(403, "Kỳ thi đã kết thúc.")
-        if not db.get(Participant, (c.id, user.id)):
-            db.add(Participant(contest_id=c.id, user_id=user.id))
-            db.commit()
-            contest_scores.invalidate()
-        return {"registered": True}
+        with admission_queue(db):
+            lock(db)
+            c = find(db, slug, user, is_admin(user))
+            if utcnow() >= utc(c.end_at):
+                raise HTTPException(403, "Kỳ thi đã kết thúc.")
+            if not db.get(Participant, (c.id, user.id)):
+                db.add(Participant(contest_id=c.id, user_id=user.id))
+                db.commit()
+                contest_scores.invalidate()
+            return {"registered": True}
 
     @router.get("/{slug}/problems")
     def problems(slug: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
@@ -273,6 +312,8 @@ def build_router(current_user, require_admin, can_view, is_admin):
     def rejudge(slug: str, db: Session = Depends(get_db), user: User = Depends(require_admin)):
         lock(db)
         c = find(db, slug, user, True)
+        if c.finalized:
+            raise HTTPException(409, "Không thể chấm lại kỳ thi đã chốt rating.")
         return contest_scores.requeue(db, Submission.contest_id == c.id)
 
     @router.post("/{slug}/finalize")
@@ -295,7 +336,7 @@ def build_router(current_user, require_admin, can_view, is_admin):
         return {"unfrozen": True}
 
     @router.get("/{slug}/scoreboard")
-    def board(slug: str, page: int = Query(1, ge=1), db: Session = Depends(get_db), user: User = Depends(current_user)):
+    def board(slug: str, page: int = Query(1, ge=1), q: str = Query("", max_length=120), db: Session = Depends(get_db), user: User = Depends(current_user)):
         admin = is_admin(user)
         c = find(db, slug, user, admin)
         now = utcnow()
@@ -303,7 +344,57 @@ def build_router(current_user, require_admin, can_view, is_admin):
             raise HTTPException(403, "Kỳ thi chưa bắt đầu.")
         hidden = frozen(c, now) and not admin
         problems, rows = contest_scores.standings(db, c, utc(c.freeze_at) if hidden else None)
+        if term := q.strip().casefold():
+            rows = [row for row in rows if term in row["username"].casefold()]
         return {"problems": problems, "rows": rows[(page-1)*50:page*50], "more": len(rows) > page*50,
                 "frozen": hidden, "rule": c.rule}
+
+    @router.post("/{slug}/virtual")
+    def start_virtual(slug: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+        lock(db)
+        c = find(db, slug, user, is_admin(user))
+        now = utcnow()
+        if now < utc(c.end_at):
+            raise HTTPException(403, "Chỉ thi ảo sau khi kỳ thi chính thức kết thúc.")
+        session = session_for(db, c, user)
+        if not session:
+            tasks = db.scalars(select(Problem).join(CP).where(CP.contest_id == c.id)).all()
+            if not tasks or not all(can_view(user, task, db) for task in tasks):
+                raise HTTPException(403, "Cần có quyền luyện tập tất cả bài trong kỳ thi.")
+            session = VirtualSession(contest_id=c.id, user_id=user.id, start_at=now,
+                                     end_at=now + (utc(c.end_at) - utc(c.start_at)))
+            db.add(session)
+            db.commit()
+        return {"end_at": utc(session.end_at)}
+
+    @router.get("/{slug}/virtual")
+    def virtual_board(slug: str, db: Session = Depends(get_db), user: User = Depends(current_user)):
+        c = find(db, slug, user, is_admin(user))
+        now = utcnow()
+        if now < utc(c.end_at):
+            raise HTTPException(403, "Kỳ thi chính thức chưa kết thúc.")
+        session = session_for(db, c, user)
+        tasks, entries, rows = [], [], []
+        if session:
+            for link, task in db.execute(select(CP, Problem).join(Problem).where(
+                    CP.contest_id == c.id).order_by(CP.position)):
+                if can_view(user, task, db):
+                    tasks.append(dict(label=link.label, slug=task.slug, title=task.title, id=task.id))
+            entries = [dict(r._mapping) for r in db.execute(select(Submission.id, Submission.problem_id,
+                Submission.verdict, Submission.score).join(VirtualEntry).where(
+                VirtualEntry.session_id == session.id).order_by(Submission.id.desc()).limit(100))]
+            _, rows = contest_scores.compute_standings(db, c, None, virtual=True)
+            rows = [dict(rank=r["rank"], username=r["username"], score=r["score"], solved=r["solved"],
+                         penalty=r["penalty"]) for i, r in enumerate(rows)
+                    if i < 50 or r["username"] == user.username]
+        return dict(end_at=utc(session.end_at) if session else None, server_now=now,
+                    tasks=tasks, entries=entries, rows=rows)
+
+    @router.get("/{slug}/similarity/{problem_id}")
+    def similarity(slug: str, problem_id: int, db: Session = Depends(get_db), user: User = Depends(require_admin)):
+        c = find(db, slug, user, True)
+        if not db.get(CP, (c.id, problem_id)):
+            raise HTTPException(404, "Không tìm thấy bài thi.")
+        return analysis.review(db, c.id, problem_id)
 
     return router

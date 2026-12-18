@@ -6,6 +6,7 @@ import ForcePasswordChangePage from "./pages/ForcePasswordChangePage";
 import Loading from "./components/Loading";
 import { useAuth } from "./lib/auth";
 
+const LearnPage = lazy(() => import("./pages/LearnPage"));
 const AdminPage = lazy(() => import("./pages/AdminPage"));
 const ImportPdfPage = lazy(() => import("./pages/ImportPdfPage"));
 const GroupsPage = lazy(() => import("./pages/GroupsPage"));
@@ -47,6 +48,7 @@ export default function App() {
     <Route path="/change-password" element={!user ? <Navigate to="/login" replace /> : user.must_change_password ? <ForcePasswordChangePage /> : <Navigate to="/problems" replace />} />
     <Route element={<RequireAuth />}>
       <Route index element={<Navigate to="/problems" replace />} />
+      <Route path="/learn" element={<LearnPage />} />
       <Route path="/problems" element={<ProblemsPage />} />
       <Route path="/problem/:slug/submit" element={<ProblemDetailPage submit />} />
       <Route path="/problem/:slug" element={<ProblemDetailPage />} />

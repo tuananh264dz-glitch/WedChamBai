@@ -22,9 +22,9 @@ export type Contest = ContestInput & {
   id: number; server_now: string; registered: boolean; frozen: boolean; unfrozen: boolean; finalized: boolean;
 };
 export type ContestBoard = {
-  problems: Pick<ContestProblem, "problem_id" | "label">[]; more: boolean; frozen: boolean; rule: Contest["rule"];
-  rows: { username: string; rank: number; solved: number; score: number; penalty: number;
-    cells: Record<number, { minutes: number | null; wrong: number; pending: number; score: number }> }[];
+  problems: { problem_id: number; label: string; total_points: number; accepted: number; first_seconds: number | null }[]; more: boolean; frozen: boolean; rule: Contest["rule"];
+  rows: { username: string; display_name: string; organization: string | null; rating: number | null; rank: number; solved: number; score: number; penalty: number;
+    cells: Record<number, { seconds: number | null; minutes: number | null; wrong: number; pending: number; score: number }> }[];
 };
 
 export type Problem = {
@@ -38,6 +38,7 @@ export type Problem = {
   time_limit_ms: number;
   memory_limit_mb: number;
   total_points: number;
+  weighted_scoring?: boolean;
   owner_id?: number;
   visibility: "public" | "private" | "group";
   group_id?: number | null;
@@ -61,6 +62,7 @@ export type GroupDetails = GroupSummary & {
 };
 
 export type Submission = {
+  can_view_code?: boolean;
   id: number;
   problem_slug: string;
   problem_title?: string;
@@ -78,11 +80,13 @@ export type Submission = {
   time_ms: number | null;
   memory_kb: number | null;
   created_at: string;
-  results?: { test_idx: number; verdict: string; time_ms: number | null; memory_kb: number | null; log: string; score: number; max_score: number; sample_input?: string | null; sample_expected?: string | null; sample_actual?: string | null; sample_truncated?: boolean }[];
+  results?: { test_idx: number; verdict: string; time_ms: number | null; memory_kb: number | null; log: string; score: number; max_score: number | null; sample_input?: string | null; sample_expected?: string | null; sample_actual?: string | null; sample_truncated?: boolean }[];
   code?: string;
 };
 
 export type SubmissionDetail = Submission & {
+  virtual_slug?: string | null;
+  queue?: { ahead: number; queued: number; eta: number | null };
   contest_slug?: string | null;
   results: NonNullable<Submission["results"]>;
   code?: string;
@@ -171,11 +175,17 @@ export type RunResult = {
   memory_kb: number | null;
 };
 
-export type Language = "cpp17" | "python3" | "java";
+export const languageNames = { cpp17: "C++17", c: "C (C17)", csharp: "C#", python3: "Python 3", java: "Java" } as const;
+export type Language = keyof typeof languageNames;
+export function isLanguage(value: string | null): value is Language {
+  return value !== null && Object.prototype.hasOwnProperty.call(languageNames, value);
+}
+export function languageLabel(value: string) { return isLanguage(value) ? languageNames[value] : value; }
 
 export type ProblemInput = Omit<Problem, "id" | "testcase_count" | "created_at" | "updated_at">;
 export type PdfExtraction = { filename: string; page_count: number; extracted_text: string; prompt: string; likely_scanned: boolean };
-export type PdfDraftsResponse = { drafts: ProblemInput[]; model: string };
+export type DraftTest = { input: string; output: string };
+export type PdfDraftsResponse = { drafts: (ProblemInput & { testcases: DraftTest[] })[]; model: string };
 export type GeneratedTests = { solution_python: string; generator_python: string; testcases: { input: string; output: string }[]; model: string; ai_generated: boolean; verified: boolean; warning: string };
 export type BulkImportPreview = { problems: { problem: ProblemInput; testcase_count: number }[]; total_testcases: number; conflicts: string[] };
 export type BulkImportResult = { imported_count: number; testcase_count: number; slugs: string[] };

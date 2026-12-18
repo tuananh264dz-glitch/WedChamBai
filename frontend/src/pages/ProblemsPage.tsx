@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { BookOpen, Check, CircleMinus, FileText, Flame, List, Search } from "lucide-react";
+import { BookOpen, Check, CircleMinus, FileText, Flame, GraduationCap, Search } from "lucide-react";
 import "./ProblemsPage.css";
 import Loading from "../components/Loading";
 import { getProblemPage } from "../lib/api";
+import { useAuth } from "../lib/auth";
 import type { Problem } from "../lib/types";
 
 const pageSize = 25;
@@ -11,6 +12,8 @@ const points = new Intl.NumberFormat("vi-VN", { minimumFractionDigits: 2, maximu
 
 export default function ProblemsPage() {
   const navigate = useNavigate();
+  const { user } = useAuth();
+  const tagKey = `pandacode:problems:tag:${user?.id}`;
   const [problems, setProblems] = useState<Problem[]>([]);
   const [filterProblems, setFilterProblems] = useState<Problem[]>([]);
   const [totalCount, setTotalCount] = useState(0);
@@ -18,7 +21,10 @@ export default function ProblemsPage() {
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
-  const [tag, setTag] = useState("Tất cả");
+  const [tag, setTag] = useState(() => {
+    try { return localStorage.getItem(tagKey) || "Tất cả"; }
+    catch { return "Tất cả"; }
+  });
   const [difficulty, setDifficulty] = useState("Tất cả");
   const [hideSolved, setHideSolved] = useState(false);
   const [page, setPage] = useState(0);
@@ -30,40 +36,53 @@ export default function ProblemsPage() {
   const [appliedRange, setAppliedRange] = useState<[number, number] | null>(null);
   useEffect(() => {
     let active = true;
-    getProblemPage({ q: "", page: 1, limit: 100, sort: "solvers", order: "desc", tag: "", difficulty: "", hideSolved: false }).then(result => {
-      if (active) setFilterProblems(result.items);
-    }).catch(e => active && setError(e instanceof Error ? e.message : "Không tải được danh sách bài"));
+    async function loadFilterOptions() {
+      const items: Problem[] = [];
+      for (let page = 1; active; page++) {
+        const result = await getProblemPage({ q: "", page, limit: 100, sort: "solvers", order: "desc", tag: "", difficulty: "", hideSolved: false });
+        items.push(...result.items);
+        if (!result.items.length || items.length >= result.total) break;
+      }
+      if (active) setFilterProblems(items);
+    }
+    void loadFilterOptions().catch(e => active && setError(e instanceof Error ? e.message : "Không tải được danh sách bài"));
     return () => { active = false; };
   }, []);
 
-  const serverPage = hasSolution || appliedRange ? 0 : page + 1;
   useEffect(() => {
     let active = true;
     setLoading(true); setError("");
-    const params = { q: query, limit: serverPage ? pageSize : 100, sort, order,
+    const params = new URLSearchParams({ q: query, limit: String(pageSize), page: String(page + 1), sort, order,
       tag: tag === "Tất cả" ? "" : tag,
       difficulty: difficulty === "Tất cả" ? "" : difficulty === "Chưa phân loại" ? "__none__" : difficulty,
-      hideSolved };
+      hide_solved: String(hideSolved), has_solution: String(hasSolution) });
+    if (appliedRange) {
+      params.set("min_points", String(appliedRange[0]));
+      params.set("max_points", String(appliedRange[1]));
+    }
     async function load() {
-      const result = await getProblemPage({ ...params, page: serverPage || 1 });
-      if (!active) return;
-      if (serverPage) { setProblems(result.items); setTotalCount(result.total); return; }
-      const matches = result.items;
-      for (let i = 2; active && i <= Math.ceil(result.total / params.limit); i++) {
-        const next = await getProblemPage({ ...params, page: i });
-        matches.push(...next.items);
-      }
-      if (!active) return;
-      const filtered = matches.filter(p => (!hasSolution || p.accepted_submissions) &&
-        (!appliedRange || (p.total_points >= appliedRange[0] && p.total_points <= appliedRange[1])));
-      setProblems(filtered); setTotalCount(filtered.length);
+      const response = await fetch(`${import.meta.env.VITE_API_BASE ?? ""}/api/problems?${params}`, { credentials: "include" });
+      if (!response.ok) throw new Error("Không tải được danh sách bài");
+      const result: { items: Problem[]; total: number } = await response.json();
+      if (active) { setProblems(result.items); setTotalCount(result.total); }
     }
     void load().catch(e => { if (active) setError(e instanceof Error ? e.message : "Không tải được danh sách bài"); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [query, serverPage, sort, order, tag, difficulty, hideSolved, hasSolution, appliedRange]);
+  }, [query, page, sort, order, tag, difficulty, hideSolved, hasSolution, appliedRange]);
 
-  const tags = useMemo(() => ["Tất cả", ...new Set(filterProblems.flatMap(p => p.tags))], [filterProblems]);
+  const tags = useMemo(() => [...new Set(["Tất cả", ...filterProblems.flatMap(p => p.tags), tag])], [filterProblems, tag]);
+
+  function changeTag(value: string) {
+    setTag(value);
+    setPage(0);
+    try {
+      if (value === "Tất cả") localStorage.removeItem(tagKey);
+      else localStorage.setItem(tagKey, value);
+    } catch {
+      // Filtering still works when browser storage is disabled.
+    }
+  }
   const bounds = useMemo(() => {
     const values = filterProblems.map(p => p.total_points);
     return { min: Math.min(1, ...values), max: Math.max(5, ...values) };
@@ -71,7 +90,7 @@ export default function ProblemsPage() {
   const [low, high] = range ?? [bounds.min, bounds.max];
   const percent = (n: number) => 100 * (n - bounds.min) / (bounds.max - bounds.min);
   const featured = useMemo(() => filterProblems.filter(p => p.solvers_count).slice(0, 7), [filterProblems]);
-  const rows = (hasSolution || appliedRange) ? problems.slice(page * pageSize, (page + 1) * pageSize) : problems;
+  const rows = problems;
   const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
   const pageStart = Math.max(0, Math.min(page - 2, totalPages - 6));
 
@@ -92,7 +111,7 @@ export default function ProblemsPage() {
   return <div className="problem-catalog">
     <div className="catalog-heading">
       <h1>Danh sách bài</h1>
-      <span><List size={16} strokeWidth={3} /> Danh sách</span>
+      <Link to="/learn"><span><GraduationCap size={18} /> Lộ trình học</span></Link>
     </div>
     <div className="page-grid problems-grid">
       <section>
@@ -141,7 +160,7 @@ export default function ProblemsPage() {
           <label className="check-label"><input type="checkbox" checked={hideSolved} onChange={e => { setHideSolved(e.target.checked); setPage(0); }} /> Ẩn các bài đã AC</label>
           <label className="check-label"><input type="checkbox" checked={hasSolution} onChange={e => { setHasSolution(e.target.checked); setPage(0); }} /> Có bài nộp AC</label>
           <label className="check-label"><input type="checkbox" checked={showType} onChange={e => setShowType(e.target.checked)} /> Hiện dạng bài</label>
-          <label className="field-label">Nhóm<select value={tag} onChange={e => { setTag(e.target.value); setPage(0); }}>{tags.map(t => <option key={t}>{t}</option>)}</select></label>
+          <label className="field-label">Nhóm<select value={tag} onChange={e => changeTag(e.target.value)}>{tags.map(t => <option key={t}>{t}</option>)}</select></label>
           <label className="field-label">Dạng bài<select value={difficulty} onChange={e => { setDifficulty(e.target.value); setPage(0); }}><option value="Tất cả">Lọc theo dạng...</option>{[...new Set(filterProblems.map(p => p.difficulty).filter(Boolean) as string[])].map(d => <option key={d}>{d}</option>)}<option>Chưa phân loại</option></select></label>
           <div className="field-label">Khoảng điểm</div>
           <div className="range-labels"><span>{low}</span><span>{high}</span></div>

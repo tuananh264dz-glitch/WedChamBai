@@ -67,6 +67,22 @@ class SqlPaginationAndVisibilityTests(unittest.TestCase):
         self.assertTrue(any(" limit " in sql and " offset " in sql and "visibility" in sql
                             for sql in problem_queries), problem_queries)
 
+    def test_numbered_titles_sort_before_pagination(self):
+        for problem, title in zip(self.problems, ["Bài 10 A", "Bài 2. B", "Bài 1 C"]):
+            problem.title = title
+            problem.tags_json = '["ÔnThi"]'
+        self.db.commit()
+
+        def titles(page=1, **kwargs):
+            result = main.list_problems(page=page, limit=2, tag="ÔnThi", db=self.db,
+                                        user=self.viewer, **kwargs)
+            return [item["title"] for item in result["items"]]
+
+        self.assertEqual(titles(), ["Bài 1 C", "Bài 2. B"])
+        self.assertEqual(titles(page=2), ["Bài 10 A"])
+        self.assertEqual(titles(sort="title", order="desc"), ["Bài 10 A", "Bài 2. B"])
+        self.assertEqual(titles(sort="slug"), ["Bài 10 A", "Bài 2. B"])
+
     def test_submissions_visibility_and_limit_are_applied_in_sql(self):
         self.statements.clear()
 

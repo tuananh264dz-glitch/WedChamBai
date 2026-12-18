@@ -13,3 +13,13 @@ java:
   source: Main.java
   compile: [javac, -encoding, UTF-8, Main.java]
   run: [java, -Xms16m, '-Xmx{java_heap_mb}m', -cp, /tmp/work, Main]
+c:
+  image: gcc:14-bookworm
+  source: Main.c
+  compile: [gcc, -std=c17, -O2, -pipe, -DONLINE_JUDGE, Main.c, -lm, -o, Main]
+  run: [./Main]
+csharp:
+  image: mono:6.12
+  source: Main.cs
+  compile: [mcs, -optimize+, -out:Main.exe, Main.cs]
+  run: [mono, Main.exe]

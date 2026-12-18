@@ -10,6 +10,9 @@ services:
 
   backend:
     build: ./backend
+    environment:
+      JUDGE_REPLICAS: ${JUDGE_REPLICAS:-2}
+      JUDGE_JOBS_PER_WORKER: ${JUDGE_JOBS_PER_WORKER:-1}
     env_file: .env
     ports:
       - "127.0.0.1:${API_PORT:-8000}:8000"
@@ -29,12 +32,19 @@ services:
 
   judge:
     build: ./judge
+    stop_grace_period: 2m
+    deploy:
+      replicas: ${JUDGE_REPLICAS:-2}
     environment:
       BACKEND_URL: http://backend:8000
       JUDGE_SECRET: ${JUDGE_SECRET:?Set JUDGE_SECRET in .env}
       JUDGE_CACHE_DIR: /var/cache/judge
       LANGUAGES_FILE: /app/languages.yml
-      POLL_INTERVAL_SECONDS: 2
+      POLL_INTERVAL_SECONDS: ${POLL_INTERVAL_SECONDS:-0.5}
+      JUDGE_REPLICAS: ${JUDGE_REPLICAS:-2}
+      JUDGE_JOBS_PER_WORKER: ${JUDGE_JOBS_PER_WORKER:-1}
+      JUDGE_TEST_WORKERS: ${JUDGE_TEST_WORKERS:-3}
+      JUDGE_TEST_MEMORY_MB: ${JUDGE_TEST_MEMORY_MB:-1024}
     volumes:
       - judge-cache:/var/cache/judge
       - /var/run/docker.sock:/var/run/docker.sock

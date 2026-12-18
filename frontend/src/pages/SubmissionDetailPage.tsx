@@ -1,20 +1,18 @@
+import { languageLabel, isLanguage } from "../lib/types";
+import { extensions } from "../lib/languageExtensions";
 import { useEffect, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import CodeMirror from "@uiw/react-codemirror";
-import { cpp } from "@codemirror/lang-cpp";
-import { java } from "@codemirror/lang-java";
-import { python } from "@codemirror/lang-python";
 import { Check, LoaderCircle } from "lucide-react";
+import Performance from "../components/Performance";
 import Loading from "../components/Loading";
 import "./ProblemsPage.css";
 import VerdictBadge from "../components/VerdictBadge";
-import { getProblemMe, getSubmission, getSubmissionAttempts, type SubmissionAttempt } from "../lib/api";
-import { useAuth } from "../lib/auth";
+import { submissionEvents, getSubmission, getSubmissionAttempts, type SubmissionAttempt } from "../lib/api";
 import type { SubmissionDetail } from "../lib/types";
 import { isTerminalVerdict } from "../lib/submissionStatus";
 import "./SubmissionDetailPage.css";
 
-const languageNames: Record<string, string> = { cpp17: "C++17", python3: "Python 3", java: "Java" };
 const progressText: Record<string, string> = { QUEUED: "Đang chờ", COMPILING: "Đang biên dịch", TESTING: "Đang chấm test" };
 
 const seconds = (ms: number | null) => ms == null ? "—" : (ms / 1000).toFixed(3).replace(".", ",") + "s";
@@ -22,39 +20,61 @@ const memory = (kb: number | null) => kb == null ? "—" : (kb / 1024).toFixed(2
 const points = (value: number) => value.toFixed(3).replace(".", ",");
 
 export default function SubmissionDetailPage() {
-  const { user } = useAuth();
   const { id = "0" } = useParams();
   const [searchParams] = useSearchParams();
   const [submission, setSubmission] = useState<SubmissionDetail | null>(null);
   const [attempts, setAttempts] = useState<SubmissionAttempt[]>([]);
   const [sourceError, setSourceError] = useState("");
   const [error, setError] = useState("");
-  const [solutionAccess, setSolutionAccess] = useState<{ username: string; slug: string; solved: boolean } | null>(null);
   const source = searchParams.get("code") === "true";
   const raw = searchParams.get("raw") === "true";
   const [copyError, setCopyError] = useState(false);
   const [copied, setCopied] = useState(false);
-  const hasSolvedProblem = Boolean(user && submission && solutionAccess?.username === user.username &&
-    solutionAccess.slug === submission.problem_slug && solutionAccess.solved);
-  const canViewCode = Boolean(user && submission && (user.is_admin || user.username === submission.username ||
-    (submission.verdict === "AC" && hasSolvedProblem)));
+  const canViewCode = submission?.can_view_code;
 
   useEffect(() => {
     let active = true;
     let timer = 0;
+    let events: EventSource | undefined;
+    let busy = false;
+    let dirty = false;
+    let fallback = typeof EventSource === "undefined";
     setSubmission(null); setError(""); setCopied(false); setCopyError(false); setSourceError("");
     const refresh = async () => {
+      if (!active) return;
+      if (busy) { dirty = true; return; }
+      busy = true;
+      window.clearTimeout(timer);
       try {
         const next = await getSubmission(Number(id), false);
         if (!active) return;
         setSubmission(previous => ({ ...next, code: next.code ?? previous?.code }));
-        if (!isTerminalVerdict(next.verdict)) timer = window.setTimeout(refresh, 1000);
+        setError("");
+        if (isTerminalVerdict(next.verdict)) {
+          events?.close();
+          dirty = false;
+        } else if (fallback) {
+          timer = window.setTimeout(refresh, 1000);
+        } else if (!events) {
+          events = submissionEvents(Number(id));
+          events.onmessage = refresh;
+          events.onerror = () => {
+            events?.close();
+            fallback = true;
+            void refresh();
+          };
+        }
       } catch (e) {
         if (active) setError(e instanceof Error ? e.message : "Không tải được bài nộp");
+        events?.close();
+        fallback = true;
+      } finally {
+        busy = false;
+        if (dirty) { dirty = false; void refresh(); }
       }
     };
     void refresh();
-    return () => { active = false; window.clearTimeout(timer); };
+    return () => { active = false; events?.close(); window.clearTimeout(timer); };
   }, [id]);
 
   useEffect(() => {
@@ -63,21 +83,7 @@ export default function SubmissionDetailPage() {
     void getSubmissionAttempts(Number(id)).then(rows => { if (active) setAttempts(rows); })
       .catch(() => { if (active) setAttempts([]); });
     return () => { active = false; };
-  }, [id, submission?.verdict]);
-  useEffect(() => {
-    let active = true;
-    if (!user || !submission || user.is_admin || user.username === submission.username) {
-      setSolutionAccess(null);
-      return () => { active = false; };
-    }
-    setSolutionAccess({ username: user.username, slug: submission.problem_slug, solved: false });
-    void getProblemMe(submission.problem_slug).then(me => {
-      if (active) setSolutionAccess({ username: user.username, slug: submission.problem_slug, solved: me.status === "accepted" });
-    }).catch(() => {
-      if (active) setSolutionAccess({ username: user.username, slug: submission.problem_slug, solved: false });
-    });
-    return () => { active = false; };
-  }, [user?.username, user?.is_admin, submission?.problem_slug, submission?.username]);
+  }, [id]);
   useEffect(() => {
     if (!source || !canViewCode || submission?.id !== Number(id)) return;
     let active = true;
@@ -112,16 +118,17 @@ export default function SubmissionDetailPage() {
   }
 
   const showCode = source && canViewCode;
-  const contest = submission.contest_slug ? "?contest=" + encodeURIComponent(submission.contest_slug) : "";
+  const contest = submission.contest_slug ? "?contest=" + encodeURIComponent(submission.contest_slug) : submission.virtual_slug ? "?virtual=" + encodeURIComponent(submission.virtual_slug) : "";
   const counts: Record<string, number> = {};
   for (const result of submission.results) counts[result.verdict] = (counts[result.verdict] ?? 0) + 1;
 
   return <div className="problem-catalog judge-view">
     <header className="submission-page-heading">
-      <div><h1>Bài nộp <Link to={`/problem/${submission.problem_slug}${submission.contest_slug ? "?contest=" + encodeURIComponent(submission.contest_slug) : ""}`}>{submission.problem_title ?? submission.problem_slug}</Link> của <Link to={`/user/${submission.username}`}>{submission.username}</Link></h1></div>
-      <div className="submission-meta"><span>{new Date(submission.created_at).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" })}</span><span>{languageNames[submission.language] ?? submission.language}</span></div>
+      <div><h1>Bài nộp <Link to={`/problem/${submission.problem_slug}${contest}`}>{submission.problem_title ?? submission.problem_slug}</Link> của <Link to={`/user/${submission.username}`}>{submission.username}</Link></h1></div>
+      <div className="submission-meta"><span>{new Date(submission.created_at).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" })}</span><span>{languageLabel(submission.language)}</span></div>
     </header>
     <nav className="judge-actions" aria-label="Nội dung bài nộp">
+      {submission.virtual_slug && <Link to={"/contests/" + encodeURIComponent(submission.virtual_slug) + "?virtual=1"}>Về lượt thi ảo</Link>}
       {showCode ? <>
         <Link to={`/submissions/${id}`}>Xem kết quả</Link>
         <Link to={raw ? "?code=true" : "?code=true&raw=true"}>{raw ? "Xem mã nguồn có định dạng" : "Xem mã nguồn thô"}</Link>
@@ -136,6 +143,9 @@ export default function SubmissionDetailPage() {
         {pending ? <div className="judge-pending">
           <LoaderCircle className="spin" size={16} />
           {submission.verdict === "QUEUED" ? "Đang chờ chấm" : progressText[submission.progress_phase] ?? "Đang chấm"}
+          {submission.queue && <small>{submission.queue.ahead} tác vụ phía trước
+            {submission.queue.eta != null && (submission.queue.eta > 0 ? ` · Chờ khoảng ${submission.queue.eta} giây` : " · Sắp đến lượt")}
+          </small>}
           {submission.progress_phase === "TESTING" && total > 0 && <b>{submission.current_test}/{total}</b>}
           <progress aria-label="Tiến độ chấm bài" max={100} value={progress || undefined} />
         </div> : <>
@@ -149,6 +159,7 @@ export default function SubmissionDetailPage() {
       {compileLog && <div className="compile-error-box"><b>Lỗi biên dịch</b><pre>{compileLog}</pre></div>}
 
 
+      {!pending && <Performance key={submission.id} submission={submission} />}
       <div className="live-test-list">
         {submission.results.map(result => {
           const sample = result.sample_input != null || result.sample_expected != null || result.sample_actual != null;
@@ -157,7 +168,7 @@ export default function SubmissionDetailPage() {
             <b>Test case #{result.test_idx}:</b>
             <VerdictBadge verdict={result.verdict} detailed />
             <span>[{seconds(result.time_ms)}, {memory(result.memory_kb)}]</span>
-            <span>({result.score}/{result.max_score})</span>
+            {result.max_score != null && <span>{points(result.score)}/{points(result.max_score)} điểm</span>}
           </div>;
           return <article className="live-test-row" key={result.test_idx}>
             {sample || log ? <details className="sample-diagnostic">
@@ -183,7 +194,7 @@ export default function SubmissionDetailPage() {
         !submission.code ? <p>Không có mã nguồn.</p> : <>
           <button className="judge-copy" onClick={copySource}>{copied ? "Đã chép" : "Copy"}</button>
           {copyError && <p role="alert">Không truy cập được clipboard. Hãy chọn và sao chép mã nguồn.</p>}
-          {raw ? <pre>{submission.code}</pre> : <CodeMirror value={submission.code} extensions={[submission.language === "cpp17" ? cpp() : submission.language === "java" ? java() : python()]} editable={false} readOnly
+          {raw ? <pre>{submission.code}</pre> : <CodeMirror value={submission.code} extensions={isLanguage(submission.language) ? extensions[submission.language] : []} editable={false} readOnly
             basicSetup={{ lineNumbers: true, foldGutter: false, highlightActiveLine: false, highlightActiveLineGutter: false, autocompletion: false }} />}
         </>}
     </section>}

@@ -3,11 +3,12 @@ import { useEffect, useRef, useState } from "react";
 import { ChevronDown, CircleHelp, Moon, Search, Sun, TriangleAlert } from "lucide-react";
 import PandaLogo from './PandaLogo';
 import { useAuth } from "../lib/auth";
-import { getAppearanceSettings, getProfile } from "../lib/api";
+import { getAppearanceSettings, getProfile, reportActivity } from "../lib/api";
 import { applyAppearance } from "../lib/appearance";
 
 const links = [
   ["/problems", "DANH SÁCH BÀI"],
+  ["/learn", "HỌC TẬP"],
   ["/submissions", "CÁC BÀI NỘP"],
   ["/users", "THÀNH VIÊN"],
   ["/contests", "CÁC KỲ THI"],
@@ -42,6 +43,30 @@ const navStyles = `
 
 export default function SiteLayout() {
   const { signOut, user } = useAuth();
+  useEffect(() => {
+    if (!user) return;
+    let next = 0;
+    let interacted = false;
+    function send() {
+      if (document.hidden || !interacted || Date.now() < next) return;
+      next = Date.now() + 30_000;
+      interacted = false;
+      void reportActivity().catch(() => { interacted = true; });
+    }
+    function activity() {
+      if (document.hidden) { interacted = false; return; }
+      interacted = true;
+      send();
+    }
+    const events = ["pointerdown", "keydown", "scroll", "visibilitychange"];
+    for (const event of events) document.addEventListener(event, activity, { capture: true, passive: true });
+    const timer = window.setInterval(send, 5000);
+    activity();
+    return () => {
+      window.clearInterval(timer);
+      for (const event of events) document.removeEventListener(event, activity, true);
+    };
+  }, [user?.id]);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const userMenuRef = useRef<HTMLDivElement>(null);
   const [dark, setDark] = useState(() => document.documentElement.dataset.theme === "dark");

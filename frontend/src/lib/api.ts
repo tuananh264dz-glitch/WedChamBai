@@ -4,6 +4,19 @@ import type { AcceptedSolution, ActivityDay, AppearanceSettings, BulkImportPrevi
 
 const base = (import.meta.env.VITE_API_BASE as string | undefined) ?? "";
 
+export type MemberPresence = { username: string; display_name: string; online: boolean; last_active_at: string | null };
+export const reportActivity = () => request<void>("/api/presence", { method: "POST" });
+export const getPresence = (signal: AbortSignal) =>
+  request<MemberPresence[]>("/api/admin/presence", { signal, cache: "no-store" });
+
+export const submissionEvents = (id: number) =>
+  new EventSource(`${base}/api/submissions/${id}/events`, { withCredentials: true });
+
+export const judgeStatus = () => request<{
+  queued: number; running: number; capacity: number;
+  seconds: number | null; cpu: number | null; ram: number | null;
+}>("/api/admin/judge");
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);
   if (init.body && !(init.body instanceof FormData)) headers.set("Content-Type", "application/json");
@@ -59,7 +72,7 @@ export const contestsPage = (page: number, status?: ContestPhase, q = "", public
   request<{ items: Contest[]; more: boolean; total: number }>(`/api/contests?page=${page}&q=${encodeURIComponent(q)}&public_only=${publicOnly}${status ? "&status=" + status : ""}`);
 export const getContest = (slug: string) => request<Contest>(contestPath(slug));
 export const contestProblems = (slug: string) => request<ContestProblem[]>(contestPath(slug) + "/problems");
-export const contestBoard = (slug: string, page: number) => request<ContestBoard>(contestPath(slug) + "/scoreboard?page=" + page);
+export const contestBoard = (slug: string, page: number, query = "") => request<ContestBoard>(contestPath(slug) + "/scoreboard?page=" + page + "&q=" + encodeURIComponent(query));
 export const contestAction = (slug: string, action: "register" | "rejudge" | "unfreeze" | "finalize") =>
   request<{ queued_count?: number; rated_count?: number }>(contestPath(slug) + "/" + action, { method: "POST" });
 export const saveContest = (data: ContestInput, problems: ContestProblem[], slug?: string) =>
@@ -133,9 +146,9 @@ export const createRun = (language: Language, code: string, input: string, signa
   request<{ id: number }>("/api/run", { method: "POST", body: JSON.stringify({ language, code, input }), signal });
 export const getRun = (id: number, signal: AbortSignal) => request<RunResult>(`/api/run/${id}`, { signal });
 
-export const submitCode = (problem_slug: string, language: Language, code: string, contest_slug?: string) =>
+export const submitCode = (problem_slug: string, language: Language, code: string, contest_slug?: string, virtual_slug?: string) =>
   request<{ id: number; verdict: string }>("/api/submissions", {
-    method: "POST", body: JSON.stringify({ problem_slug, language, code, contest_slug }),
+    method: "POST", body: JSON.stringify({ problem_slug, language, code, contest_slug, virtual_slug }),
   });
 
 export const createProblem = (problem: Partial<Problem>) => request<Problem>("/api/problems", {
@@ -146,7 +159,11 @@ export const updateProblem = (slug: string, patch: Partial<Problem>) => request<
   method: "PATCH", body: JSON.stringify(patch),
 });
 
-export const deleteProblem = (slug: string) => request<void>(`/api/problems/${encodeURIComponent(slug)}`, { method: "DELETE" });
+export const deletionSummary = (slug: string) => request<{
+  id: number; title: string; total: number; accepted: number; contests: number;
+}>(`/api/problems/${encodeURIComponent(slug)}/deletion-summary`);
+export const deleteProblem = (slug: string, id: number) =>
+  request<void>(`/api/problems/${encodeURIComponent(slug)}?expected_id=${id}`, { method: "DELETE" });
 
 export const uploadTestcases = (slug: string, file: File) => {
   const form = new FormData();
@@ -227,3 +244,31 @@ export const validatePdfDrafts = (drafts: unknown[]) => request<PdfDraftsRespons
 export const generateTestSuggestions = (problem: ProblemInput, testcase_count = 5) => request<GeneratedTests>("/api/import/pdf/generate-tests", {
   method: "POST", body: JSON.stringify({ problem, testcase_count }),
 });
+
+export type Metric = { value: number; width: number; counts: number[]; better: number };
+export const getPerformance = (id: number) =>
+  request<{ count: number; time: Metric | null; memory: Metric | null } | null>(`/api/submissions/${id}/performance`);
+export const virtualBoard = (slug: string) => request<{
+  end_at: string | null; server_now: string;
+  tasks: { id: number; label: string; slug: string; title: string }[];
+  rows: { rank: number; username: string; solved: number; score: number; penalty: number }[];
+  entries: { id: number; problem_id: number; verdict: string; score: number }[];
+}>(contestPath(slug) + "/virtual");
+export const startVirtual = (slug: string) => request<{ end_at: string }>(contestPath(slug) + "/virtual", { method: "POST" });
+export const reviewCode = (slug: string, id: number) => request<{
+  compared: number; limited: boolean; matches: number;
+  pairs: { a: number; b: number; left: string; right: string; language: string; percent: number }[];
+}>(contestPath(slug) + "/similarity/" + id);
+
+export type StudyTask = { id: number; slug: string; title: string; level: string | null; topic: string; solved: boolean; verdict: string | null };
+export const getLearning = () => request<{
+  day: string; daily: StudyTask | null; done: boolean; completed: number; streak: number;
+  week: { day: string; done: boolean }[];
+  recommendations: (StudyTask & { reason: string })[];
+  tracks: { title: string; tip: string; solved: number; items: StudyTask[] }[];
+}>("/api/learn");
+const tutorPath = (slug: string) => "/api/learn/" + encodeURIComponent(slug) + "/tutor";
+export const tutorStatus = (slug: string) => request<{ external: boolean }>(tutorPath(slug));
+export const askTutor = (slug: string, data: {
+  mode: "hint" | "complexity" | "debug"; language: Language; code: string; question: string; external: boolean;
+}) => request<{ source: string; answer: string }>(tutorPath(slug), { method: "POST", body: JSON.stringify(data) });

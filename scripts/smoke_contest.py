@@ -60,6 +60,8 @@ def smoke(tmp):
         assert len(req("GET", path+"/problems")) == 1
         who = a
         req("POST", path+"/register")
+        req("POST", path+"/virtual", 403)
+        req("GET", path+"/similarity/"+str(p.id), 403)
         req("GET", path+"/problems", 403)
         req("GET", "problems/one?contest=demo", 403)
         req("GET", "problems/one", 404)
@@ -102,6 +104,9 @@ def smoke(tmp):
         who = b
         frozen = req("GET", board)
         assert frozen["frozen"]
+        assert [(p["accepted"], p["first_seconds"]) for p in frozen["problems"]] == [(3, 600), (0, None)]
+        found = req("GET", board + "?q=BOB")["rows"]
+        assert len(found) == 1 and found[0]["username"] == "bob" and found[0]["rank"] == 1
         assert [(r["rank"], r["penalty"]) for r in frozen["rows"]] == [(1,30),(1,30),(3,40)], frozen
         assert frozen["rows"][2]["cells"][str(q.id)]["pending"] == 1
         req("POST", path+"/unfreeze", 403)
@@ -113,6 +118,13 @@ def smoke(tmp):
         req("GET", f"submissions/{sid}")
         req("POST", "submissions", 403, problem_slug="one", **code)
         who = admin
+        with SessionLocal() as db:
+            from sqlalchemy import select
+            for row in db.scalars(select(Submission).where(Submission.problem_id == p.id, Submission.verdict=="AC")):
+                row.code.code_gz = gzip.compress(("x = 1 + 2\n" * 12).encode())
+            db.commit()
+        scan = req("GET", path+"/similarity/"+str(p.id))
+        assert scan["compared"] == 3 and scan["matches"] == 3, scan
         req("POST", path+"/unfreeze")
         who = b
         assert [r["rank"] for r in req("GET", board)["rows"]] == [1,2,2]
@@ -122,11 +134,36 @@ def smoke(tmp):
         assert req("POST", path+"/rejudge")["queued_count"] == 6
         assert all(r["score"] == 0 for r in req("GET", board)["rows"])
         job = req("POST", "internal/jobs/claim")
-        req("POST", f"internal/jobs/{job['job_id']}/result", verdict="AC", score=100, results=[dict(test_idx=1, verdict="AC")])
+        req("POST", f"internal/jobs/{job['job_id']}/result", attempt=job["attempt"], verdict="AC", score=100, results=[dict(test_idx=1, verdict="AC")])
         assert req("GET", board)["rows"][0]["score"] == 100
         who = b
         practice = req("POST", "submissions", 202, problem_slug="one", language="python3", code="print(2)")
         assert req("GET", "submissions/"+str(practice["id"]))["contest_slug"] is None
+        who = d
+        v = path + "/virtual"
+        body = dict(problem_slug="one", language="python3", code="print(2)", virtual_slug="demo")
+        req("POST", "submissions", 403, **body)
+        first = req("POST", v)
+        assert req("POST", v) == first and len(req("GET", v)["tasks"]) == 2
+        req("POST", "submissions", 422, contest_slug="demo", **body)
+        vid = req("POST", "submissions", 202, **body)["id"]
+        assert req("GET", f"submissions/{vid}")["virtual_slug"] == "demo"
+        assert req("GET", v)["entries"][0]["id"] == vid
+        assert all(row["id"] != vid for row in req("GET", "submissions?contest_slug=demo"))
+        with SessionLocal() as db:
+            row = db.get(Submission, vid)
+            row.verdict, row.score, row.time_ms, row.memory_kb = "AC", 100, 40, 3000
+            peer = db.get(Submission, practice["id"])
+            peer.verdict, peer.time_ms, peer.memory_kb = "AC", 60, 2000
+            db.commit()
+        assert req("GET", v)["rows"][0]["score"] == 100
+        assert req("GET", f"submissions/{vid}/performance")["time"]["better"] == 100
+        with SessionLocal() as db:
+            db.get(m.VirtualSession, 1).end_at = utcnow() - timedelta(seconds=1)
+            db.commit()
+        req("POST", "submissions", 403, **body)
+        who = b
+        assert req("GET", v)["entries"] == []
         who = admin
         req("DELETE", path, 204)
         req("GET", path, 404)

@@ -1,7 +1,7 @@
 BADGES = [
     ("first-ac", "AC đầu tiên", "CheckCircle", "Giải đúng bài tập đầu tiên.", "solved", 1),
     *[(f"solved-{n}", f"Giải {n} bài", "Trophy", f"Giải đúng {n} bài khác nhau.", "solved", n)
-      for n in (10, 50, 100, 300)],
+      for n in (10, 25, 50, 100, 300, 500, 1000)],
     *[(f"streak-{n}", f"Chuỗi {n} ngày", "Flame", f"Nộp bài {n} ngày liên tiếp.", "streak", n)
       for n in (3, 7, 30, 100)],
     ("submissions-100", "Bền bỉ", "Send", "Nộp 100 bài giải.", "submissions", 100),

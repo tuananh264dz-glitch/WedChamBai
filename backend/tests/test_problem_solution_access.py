@@ -67,12 +67,8 @@ class ProblemSolutionAccessTests(unittest.TestCase):
             "last_verdict": "AC", "last_submission_id": latest.id,
         })
 
-    def test_solutions_require_ac_and_return_one_fastest_other_user_row(self):
-        with self.assertRaises(HTTPException) as error:
-            main.list_accepted_solutions("p", db=self.db, user=self.viewer)
-        self.assertEqual(error.exception.status_code, 403)
-
-        self.submission(self.viewer, "AC", time_ms=10)
+    def test_solutions_return_one_fastest_row_per_user_including_viewer(self):
+        own = self.submission(self.viewer, "AC", time_ms=100)
         owner_fast = self.submission(self.owner, "AC", time_ms=80)
         self.submission(self.other, "AC", time_ms=120)
         fastest = self.submission(self.other, "AC", time_ms=40)
@@ -80,8 +76,8 @@ class ProblemSolutionAccessTests(unittest.TestCase):
         with patch.object(main, "is_admin", side_effect=lambda user: user.id == self.admin.id):
             rows = main.list_accepted_solutions("p", db=self.db, user=self.viewer)
 
-        self.assertEqual([row["submission_id"] for row in rows], [fastest.id, owner_fast.id])
-        self.assertEqual([row["username"] for row in rows], ["other", "owner"])
+        self.assertEqual([row["submission_id"] for row in rows], [own.id, fastest.id, owner_fast.id])
+        self.assertEqual([row["username"] for row in rows], ["viewer", "other", "owner"])
         self.assertEqual(len({row["username"] for row in rows}), len(rows))
 
     def test_solutions_return_404_when_problem_is_not_visible(self):
@@ -91,20 +87,13 @@ class ProblemSolutionAccessTests(unittest.TestCase):
             main.list_accepted_solutions("p", db=self.db, user=self.viewer)
         self.assertEqual(error.exception.status_code, 404)
 
-    def test_ac_on_another_problem_does_not_unlock_source(self):
-        other_problem = Problem(slug="q", title="Other problem", owner_id=self.owner.id,
-                                visibility="public")
-        self.db.add(other_problem)
-        self.db.flush()
-        self.submission(self.viewer, "AC", time_ms=60)
-        foreign = Submission(problem_id=other_problem.id, user_id=self.other.id, language="python3",
-                             verdict="AC", time_ms=30)
-        foreign.code = SubmissionCode(code_gz=gzip.compress(b"print('other problem')"))
-        self.db.add(foreign)
+    def test_private_submission_source_is_hidden(self):
+        item = self.submission(self.owner, "AC")
+        self.problem.visibility = "private"
         self.db.commit()
         with self.assertRaises(HTTPException) as error:
-            main.read_submission(foreign.id, include_code=True, db=self.db, user=self.viewer)
-        self.assertEqual(error.exception.status_code, 403)
+            main.read_submission(item.id, include_code=True, db=self.db, user=self.viewer)
+        self.assertEqual(error.exception.status_code, 404)
 
     def test_solutions_are_capped_at_fifty_and_admin_can_view_without_ac(self):
         for number in range(52):
@@ -117,19 +106,20 @@ class ProblemSolutionAccessTests(unittest.TestCase):
         self.assertEqual(len(rows), 50)
         self.assertEqual(rows[0]["time_ms"], 1)
 
-    def test_code_access_requires_viewer_ac_and_target_submission_ac(self):
+    def test_viewer_without_ac_can_read_other_submissions_regardless_of_verdict(self):
         accepted = self.submission(self.other, "AC", time_ms=40, code="print('accepted')")
         rejected = self.submission(self.other, "WA", time_ms=50, code="print('private')")
-        with self.assertRaises(HTTPException) as error:
-            main.read_submission(accepted.id, include_code=True, db=self.db, user=self.viewer)
-        self.assertEqual(error.exception.status_code, 403)
-
-        self.submission(self.viewer, "AC", time_ms=60)
+        solutions = main.list_accepted_solutions("p", db=self.db, user=self.viewer)
+        self.assertEqual([row["submission_id"] for row in solutions], [accepted.id])
+        rows = main.list_submissions(cursor=None, limit=10, day=None, db=self.db, user=self.viewer)
+        self.assertEqual([row["can_view_code"] for row in rows], [True, True])
+        metadata = main.read_submission(rejected.id, db=self.db, user=self.viewer)
+        self.assertTrue(metadata["can_view_code"])
+        self.assertNotIn("code", metadata)
         visible = main.read_submission(accepted.id, include_code=True, db=self.db, user=self.viewer)
         self.assertEqual(visible["code"], "print('accepted')")
-        with self.assertRaises(HTTPException) as error:
-            main.read_submission(rejected.id, include_code=True, db=self.db, user=self.viewer)
-        self.assertEqual(error.exception.status_code, 403)
+        self.assertEqual(main.read_submission(rejected.id, include_code=True, db=self.db,
+                                              user=self.viewer)["code"], "print('private')")
 
     def test_code_owner_and_admin_access_remain_available(self):
         own = self.submission(self.viewer, "WA", code="print('mine')")

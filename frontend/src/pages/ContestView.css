@@ -31,3 +31,26 @@ html[data-theme=dark] .contest-timing div { color:#9ac5ff; }
   .contest-float,.panda-contest-banner span { display:none; }
   .panda-contest-banner svg { width:54px; }
 }
+
+.contest-view .board-tools { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin:16px 0 20px; }
+.board-tools label { display:inline-flex; align-items:center; gap:6px; }
+.board-tools input[type=search] { background:var(--panel); color:inherit; border:1px solid var(--edge); border-radius:5px; padding:7px 10px; font:inherit; width:min(240px,100%); }
+.board-tools .board-download { background:none; border:0; color:var(--link); cursor:pointer; font:inherit; margin-left:auto; }
+.contest-view .contest-board th { background:#242122; white-space:nowrap; padding:8px; }
+.contest-board th small { display:block; border-top:1px solid #888; margin-top:2px; font-size:11px; }
+.contest-view .contest-board td { height:50px; padding:8px; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.contest-board .board-user { width:100%; min-width:160px; text-align:left; padding-left:16px; }
+.board-user a { font-weight:700; }
+.contest-board td small { display:block; color:var(--muted); font-size:11px; }
+.contest-board .board-ac { color:#08762b; }
+.contest-board .board-first { background:#bcf59a; color:#165c24; }
+.contest-board .board-first small { color:#40563b; }
+html[data-theme=dark] .contest-board .board-ac { color:#87df92; }
+@media(min-width:900px) { .contest-view h1 { font-size:clamp(29px,2.2vw,38px); } }
+.virtual-panel { margin:18px 0; padding:18px; background:var(--row); border:1px solid var(--edge); border-radius:8px; }
+.virtual-panel details { margin-top:15px; }
+.virtual-panel summary { cursor:pointer; }
+.virtual-clock,.virtual-task { display:flex; align-items:center; gap:14px; flex-wrap:wrap; padding:12px 0; border-bottom:1px solid var(--edge); }
+.virtual-clock { justify-content:space-between; font-variant-numeric:tabular-nums; margin:0 0 14px; color:var(--link); font-size:17px; }
+.virtual-task span { flex:1; min-width:130px; }
+.virtual-panel .virtual-board .virtual-self td { background:color-mix(in srgb,var(--link) 10%,var(--panel)); font-weight:bold; }

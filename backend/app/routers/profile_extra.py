@@ -18,6 +18,7 @@ from app.routers.contests import released
 
 COUNTRIES = frozenset("AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW".split())
 _active = {}
+PRESENCE_SECONDS = 90
 _tags = {}
 _lock = Lock()
 _tables = set()
@@ -43,19 +44,35 @@ async def lifespan(_app):
 
 
 def touch(db, user):
+    # Only foreground activity counts. Background API polling must not extend it.
     now = utcnow()
-    key = (db.get_bind(), user.id)
+    key = (db.get_bind(), user.id, user.token_version)
+    tick = monotonic()
     with _lock:
-        last = user.last_active_at
-        if last and now - last.replace(tzinfo=timezone.utc) <= timedelta(minutes=5):
-            return
-        if _active.get(key, 0) > monotonic():
-            return
+        if len(_active) >= 1024:
+            for old in [k for k, (expires, _) in _active.items() if expires <= tick]:
+                del _active[old]
+        _active[key] = (tick + PRESENCE_SECONDS, now)
+    last = user.last_active_at
+    if not last or now - last.replace(tzinfo=timezone.utc) >= timedelta(minutes=1):
         user.last_active_at = now
         db.commit()
-        if len(_active) >= 8192:
-            _active.clear()
-        _active[key] = monotonic() + 300
+
+
+def presence_snapshot(db):
+    bind = db.get_bind()
+    rows = db.execute(select(User.id, User.username, User.display_name,
+                             User.last_active_at, User.token_version)).all()
+    with _lock:
+        activity = _active.copy()
+    tick = monotonic()
+    items = []
+    for uid, name, display, last, version in rows:
+        expires, seen = activity.get((bind, uid, version), (0, None))
+        items.append({"username": name, "display_name": display or name,
+                      "online": expires > tick,
+                      "last_active_at": seen or (last.replace(tzinfo=timezone.utc) if last else None)})
+    return items
 
 
 def update_fields(user, data):
@@ -106,6 +123,11 @@ def visible(user, admin, groups=None):
     available = or_(Problem.available_from.is_(None), Problem.available_from <= utcnow())
     return or_(Problem.owner_id == user.id, available & or_(Problem.visibility == "public",
                (Problem.visibility == "group") & Problem.group_id.in_(groups)))
+
+
+def invalidate_tags():
+    with _lock:
+        _tags.clear()
 
 
 def totals(db, key, condition):

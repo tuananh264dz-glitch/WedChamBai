@@ -8,3 +8,10 @@
 .my-problem-submissions button { margin-top: 8px; }
 html[data-theme="dark"] .run-panel, html[data-theme="dark"] .run-panel :is(textarea,pre) { border-color: #405346; }
 html[data-theme="dark"] .run-panel :is(textarea,pre) { background: #15231c; color: #e4eee7; }
+.run-controls { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0; }
+.run-panel fieldset { min-width:0; border:1px solid var(--edge); border-radius:6px; margin:14px 0 0; padding:0 12px 12px; }
+.run-panel legend { font-weight:600; padding:0 6px; }
+.run-panel input[type=checkbox] { width:auto; }
+.run-panel .run-diff, .run-panel .run-diff pre { color:#bd2636; }
+html[data-theme="dark"] .run-panel .run-diff, html[data-theme="dark"] .run-panel .run-diff pre { color:#ffa5ae; }
+.run-match { color:#239b61; }

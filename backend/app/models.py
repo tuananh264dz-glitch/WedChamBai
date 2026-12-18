@@ -23,6 +23,7 @@ class Problem(Base):
     constraints: Mapped[str] = mapped_column(Text, default="")
     time_limit_ms: Mapped[int] = mapped_column(Integer, default=1000)
     memory_limit_mb: Mapped[int] = mapped_column(Integer, default=256)
+    weighted_scoring: Mapped[bool] = mapped_column(default=False, server_default="0")
     total_points: Mapped[float] = mapped_column(default=100)
     owner_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), default=1, index=True)
     visibility: Mapped[str] = mapped_column(String(20), default="public", index=True)
@@ -103,6 +104,7 @@ class SubmissionResult(Base):
     sample_input: Mapped[str | None] = mapped_column(Text, nullable=True)
     sample_expected: Mapped[str | None] = mapped_column(Text, nullable=True)
     sample_actual: Mapped[str | None] = mapped_column(Text, nullable=True)
+    max_score: Mapped[float | None] = mapped_column(nullable=True)
     sample_truncated: Mapped[bool] = mapped_column(default=False)
     submission: Mapped[Submission] = relationship(back_populates="results")
 
@@ -115,6 +117,8 @@ class Job(Base):
     job_type: Mapped[str] = mapped_column(String(20), default="submission")
     status: Mapped[str] = mapped_column(String(20), default="QUEUED", index=True)
     attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), index=True)
     locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -218,3 +222,10 @@ class GroupMember(Base):
     group_id: Mapped[int] = mapped_column(ForeignKey("groups.id", ondelete="CASCADE"), primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     role: Mapped[str] = mapped_column(String(20), default="member")
+
+
+class DailyChallenge(Base):
+    __tablename__ = "daily_challenges"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    problem_id: Mapped[int] = mapped_column(ForeignKey("problems.id", ondelete="CASCADE"), index=True)

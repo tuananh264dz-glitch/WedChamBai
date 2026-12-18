@@ -1,13 +1,14 @@
 import os
 import sys
 import unittest
+from unittest.mock import MagicMock
 from pathlib import Path
 from types import SimpleNamespace
 
 os.environ.setdefault("JUDGE_SECRET", "unit-test-judge-secret-at-least-32-chars")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.worker import bounded_container_file, read_container_file
+from app.worker import DockerSandbox, bounded_container_file, read_container_file
 
 
 class FakeContainer:
@@ -29,6 +30,15 @@ class SafeContainerReadTests(unittest.TestCase):
         self.assertIn("test ! -L", shell)
         self.assertNotIn("/bin/cat", shell)
         self.assertNotIn("/usr/bin/stat", shell)
+
+    def test_large_reference_output_budget(self):
+        sandbox = DockerSandbox(None, {}, 256)
+        sandbox.container = MagicMock()
+        run = sandbox.container.exec_run
+        run.return_value = SimpleNamespace(exit_code=0, output=(b"1 0", None))
+        for size, blocks in [(0, 40960), (20 * 1024**2, 40960), (43545600, 95682)]:
+            sandbox.execute_test(["./Main"], 5, "in", "out", "err", expected_bytes=size)
+            self.assertIn(f"ulimit -f {blocks}\n", run.call_args.args[0][-1])
 
     def test_read_container_file_bounds_data_in_container(self):
         container = FakeContainer(b"x" * 100_000)

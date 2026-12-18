@@ -1,0 +1,10 @@
+.panda-tutor { margin-top:12px; padding:12px; border:1px solid var(--edge); border-radius:8px; background:var(--panel); }
+.panda-tutor summary { font-weight:700; cursor:pointer; color:var(--link); }
+.panda-tutor svg { vertical-align:middle; margin-right:4px; }
+.panda-tutor fieldset { margin:0; padding:0; border:0; min-width:0; }
+.panda-tutor fieldset div { display:flex; gap:6px; flex-wrap:wrap; }
+.panda-tutor label { display:block; margin-bottom:12px; }
+.panda-tutor input[type=checkbox] { width:auto; }
+.panda-tutor textarea { width:100%; margin:0 0 10px; background:var(--row); color:inherit; }
+.panda-tutor article { background:var(--stripe); padding:14px; border-radius:6px; margin-top:14px; }
+.panda-tutor p { white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.6; }

@@ -14,6 +14,10 @@ os.environ.setdefault("JUDGE_SECRET", "unit-test-judge-secret-with-more-than-32-
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fastapi import HTTPException, UploadFile
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session
+from app.database import Base
+from app.models import Problem, User
 
 from app import main
 from app.schemas import TestcaseCreate as CaseInput
@@ -33,6 +37,29 @@ def build_archive(count: int, *, bulk: bool = False) -> bytes:
 
 
 class TestcaseLimitTests(unittest.TestCase):
+    def test_pdf_tests_saved_together_and_hidden_from_samples(self):
+        engine = create_engine("sqlite://")
+        self.addCleanup(engine.dispose)
+        Base.metadata.create_all(engine)
+        draft, = main.validate_pdf_drafts([{"title": "Temperature", "testcases": [
+            {"input": "24", "output": "75.20"}, {"input": "0", "output": "32.00"}]}])
+        with Session(engine) as db, patch.object(main, "put_object", side_effect=lambda data: data.hex()):
+            owner = User(username="admin")
+            db.add(owner)
+            db.commit()
+            with patch.object(main, "MAX_TESTCASE_BYTES", 6), self.assertRaises(HTTPException):
+                main.create_problem(draft, db, owner)
+            self.assertEqual(db.query(Problem).count(), 0)
+            result = main.create_problem(draft, db, owner)
+            self.assertEqual(result["testcase_count"], 2)
+            self.assertEqual(result["samples"], [])
+            rows = main.list_testcases(draft.slug, db, owner)
+            self.assertEqual([row["idx"] for row in rows], [1, 2])
+            self.assertTrue(all(not row["is_sample"] for row in rows))
+            with patch.object(main, "get_object", side_effect=bytes.fromhex):
+                test = main.read_testcase(draft.slug, 1, db, owner)
+                self.assertEqual((test["input"], test["output"]), ("24", "75.20"))
+
     def test_manual_add_rejects_testcase_over_limit(self):
         db = SimpleNamespace(scalar=lambda *_: 1, add=lambda *_: None, commit=lambda: None,
                              refresh=lambda *_: None)

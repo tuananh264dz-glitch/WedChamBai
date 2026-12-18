@@ -3,3 +3,11 @@
 @media(max-width:560px){.pdf-upload-controls{align-items:stretch;flex-direction:column}.pdf-upload-controls>*{width:100%}.pdf-draft-card>header{align-items:flex-start;flex-direction:column}.draft-actions{width:100%;justify-content:flex-end}.pdf-draft-form{padding:12px}.pdf-upload-panel,.pdf-json-panel{padding:13px}}
 .generated-test-action{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px;border:1px solid #ddd;border-radius:5px;background:#fafafa}.generated-test-action p{margin:5px 0 0;color:#666;font-size:13px;line-height:1.45}.generated-tests-panel{display:grid;gap:10px}.generated-test-actions{display:flex;gap:8px;flex-wrap:wrap}.generated-tests-panel details{border:1px solid #ddd;border-radius:4px;padding:10px}.generated-tests-panel summary{cursor:pointer;font-weight:700}.generated-tests-panel label{display:block;margin-top:10px}.generated-tests-panel textarea{display:block;width:100%;margin-top:5px;border:1px solid #bbb;border-radius:4px;padding:10px;font:13px/1.45 Consolas,monospace;background:#202329;color:#eee;resize:vertical}
 @media(max-width:560px){.generated-test-action{align-items:flex-start;flex-direction:column}.generated-test-actions>*{width:100%}}
+
+fieldset.pdf-draft-form{border:0;margin:0;min-width:0}
+.pdf-generated{padding:0 18px 16px}
+.draft-tests{display:grid;gap:12px;padding:14px;border:1px solid #c6dfd1;border-radius:6px;background:#f5fbf7;min-width:0}
+.draft-test-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.draft-test{border-top:1px solid #d2e5d9;padding-top:10px;min-width:0}
+.draft-test textarea{font:14px/1.45 Consolas,monospace;resize:vertical}
+@media(max-width:650px){.draft-test .form-two{grid-template-columns:1fr}}

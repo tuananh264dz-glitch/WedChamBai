@@ -88,6 +88,7 @@ class ProblemCreate(BaseModel):
     constraints: str = ""
     time_limit_ms: int = Field(default=1000, ge=1, le=600000)
     memory_limit_mb: int = Field(default=256, ge=1, le=65536)
+    weighted_scoring: bool = False
     total_points: float = Field(default=100, gt=0, le=1_000_000)
     visibility: Literal["public", "private", "group"] = "public"
     group_id: int | None = None
@@ -104,8 +105,17 @@ class PdfTextResponse(BaseModel):
     likely_scanned: bool
 
 
+class DraftTest(BaseModel):
+    input: str = Field(max_length=20 * 1024 * 1024)
+    output: str = Field(max_length=20 * 1024 * 1024)
+
+
+class ProblemWithTests(ProblemCreate):
+    testcases: list[DraftTest] = Field(default_factory=list)
+
+
 class PdfAiResponse(BaseModel):
-    drafts: list[ProblemCreate]
+    drafts: list[ProblemWithTests]
     model: str
 
 
@@ -159,6 +169,7 @@ class ProblemUpdate(BaseModel):
     constraints: str | None = None
     time_limit_ms: int | None = Field(default=None, ge=1, le=600000)
     memory_limit_mb: int | None = Field(default=None, ge=1, le=65536)
+    weighted_scoring: bool = False
     total_points: float | None = Field(default=None, gt=0, le=1_000_000)
     samples: list[dict[str, str]] | None = None
     difficulty: str | None = None
@@ -167,9 +178,7 @@ class ProblemUpdate(BaseModel):
     group_id: int | None = None
 
 
-class TestcaseCreate(BaseModel):
-    input: str = Field(max_length=20 * 1024 * 1024)
-    output: str = Field(max_length=20 * 1024 * 1024)
+class TestcaseCreate(DraftTest):
     weight: float = Field(default=1.0, gt=0, le=10000)
     is_sample: bool = False
 
@@ -187,7 +196,7 @@ class TestcaseOrder(BaseModel):
 
 class GenerationSolutionInput(BaseModel):
     role: Literal["reference", "brute"]
-    language: Literal["cpp17", "python3", "java"]
+    language: Literal["cpp17", "python3", "java", "c", "csharp"]
     code: str = Field(min_length=1, max_length=100_000)
 
 
@@ -231,6 +240,7 @@ class ProblemResponse(BaseModel):
     constraints: str
     time_limit_ms: int
     memory_limit_mb: int
+    weighted_scoring: bool = False
     total_points: float = 100
     owner_id: int = 1
     visibility: str = "public"
@@ -248,9 +258,10 @@ class ProblemResponse(BaseModel):
 
 
 class SubmissionCreate(BaseModel):
+    virtual_slug: str | None = None
     contest_slug: str | None = None
     problem_slug: str
-    language: Literal["cpp17", "python3", "java"]
+    language: Literal["cpp17", "python3", "java", "c", "csharp"]
     code: str = Field(min_length=1, max_length=1_000_000)
 
 

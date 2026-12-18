@@ -146,6 +146,10 @@ def submit_and_wait(base_url: str, slug: str, token: str, code: str) -> dict:
         payload={"problem_slug": slug, "language": "python3", "code": code},
         session_cookie=token,
     )
+    events = urllib.request.Request(f"{base_url}/api/submissions/{submission['id']}/events",
+                                    headers={"Cookie": f"pandacode_session={token}"})
+    with urllib.request.urlopen(events, timeout=15) as stream:
+        assert stream.readline().strip() == b"data: refresh"
     deadline = time.monotonic() + 240
     while time.monotonic() < deadline:
         details = api_request(
@@ -241,13 +245,18 @@ def main() -> int:
             raise AssertionError(f"Mong đợi 12 testcase, nhận {testcase_count}")
         print("Đã tạo bài và nạp 12 testcase.", flush=True)
 
+        first_submit = time.monotonic()
         accepted = submit_and_wait(
             base_url, slug, token, "a,b=map(int,input().split()); print(a+b)"
         )
+        # Faster judges can finish before the per-user submission cooldown expires.
+        time.sleep(max(0, 10.5 - (time.monotonic() - first_submit)))
         rejected = submit_and_wait(
             base_url, slug, token,
             "a,b=map(int,input().split()); print(9999 if a==12 else a+b)"
         )
+        metrics = api_request(base_url, "/api/admin/judge", session_cookie=token)
+        assert metrics["seconds"] > 0 and metrics["ram"] is not None, metrics
         accepted_tests = [item["verdict"] for item in accepted["results"]]
         rejected_tests = [item["verdict"] for item in rejected["results"]]
         print(f"Lời giải đúng: {accepted['verdict']} ({accepted_tests})")

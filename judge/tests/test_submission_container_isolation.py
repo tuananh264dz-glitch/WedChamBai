@@ -2,7 +2,6 @@ import os
 import sys
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 os.environ.setdefault("JUDGE_SECRET", "unit-test-judge-secret-at-least-32-chars")
@@ -48,11 +47,16 @@ class FakeSandbox:
     def snapshot_workdir(self):
         return b"compiled-build-files"
 
-    def restore_workdir(self, archive):
+    def restore_workdir(self, archive, case_input):
         self.restored = archive
 
     def execute_test(self, *_args, **_kwargs):
-        return SimpleNamespace(exit_code=0)
+        assert _kwargs["expected_bytes"] == 2
+        return 0, 1, False
+
+    def read_case(self, expected_bytes):
+        assert expected_bytes == 2
+        return b"ok", b"0"
 
 
 class SubmissionContainerIsolationTests(unittest.TestCase):
@@ -61,6 +65,7 @@ class SubmissionContainerIsolationTests(unittest.TestCase):
 
     def test_every_testcase_uses_a_fresh_container_with_compiled_files(self):
         job = {
+            "attempt": 1,
             "language": "python3",
             "code": "print(input())",
             "problem": {"memory_limit_mb": 64, "time_limit_ms": 1000, "total_points": 100},
@@ -69,9 +74,9 @@ class SubmissionContainerIsolationTests(unittest.TestCase):
                 {"idx": 2, "in_hash": "input-2", "out_hash": "output-2", "is_sample": True},
             ],
         }
-        language = {"image": "python", "source": "Main.py", "compile": None, "run": ["python3", "Main.py"]}
+        language = {"image": "python", "source": "Main.py", "compile": ["fake-compiler"], "run": ["python3", "Main.py"]}
         backend = FakeBackend()
-        with patch.object(worker, "Sandbox", FakeSandbox), patch.object(
+        with patch.object(worker, "DockerSandbox", FakeSandbox), patch.object(
             worker, "read_container_file", side_effect=lambda _container, path, **_kwargs:
                 b"0" if path.endswith("run.memory") else
                 b"private stderr" if path.endswith("case.err") else
